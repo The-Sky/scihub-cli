@@ -384,6 +384,33 @@ def select_best_identifier_variant(variants: list[str]) -> str:
     return min(variants, key=lambda value: (_variant_rank(value), *_score(value)))
 
 
+_INLINE_IDENTIFIER_PATTERNS = (
+    re.compile(r"^https?://", re.IGNORECASE),
+    re.compile(r"^10\.\d{4,9}/"),
+    re.compile(r"^doi:10\.", re.IGNORECASE),
+    re.compile(r"^\d{4}\.\d{4,5}(?:v\d+)?$", re.IGNORECASE),
+    re.compile(r"^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9]+)?/\d{4,7}(?:v\d+)?$", re.IGNORECASE),
+    re.compile(r"^(?:PMC\d+|PMID:?\d+)$", re.IGNORECASE),
+)
+
+
+def looks_like_identifier(token: str) -> bool:
+    """Return whether a command-line argument is a paper identifier.
+
+    This is a strict discriminator for inline CLI arguments only.  It is
+    deliberately far narrower than :func:`is_probably_academic_identifier`:
+    that function answers the much looser question "would fetching this
+    identifier hurt?", so it early-returns True for any bare token without a
+    URL scheme.  A stray prose word would pass that test.  Here the token must
+    match a known identifier *shape*, so filenames and stray words are rejected
+    and can still be read as input paths.
+    """
+    candidate = (token or "").strip()
+    if not candidate:
+        return False
+    return any(pattern.match(candidate) for pattern in _INLINE_IDENTIFIER_PATTERNS)
+
+
 def _is_untrusted_query_doi_url(value: str) -> bool:
     """Return whether a direct PDF URL has a DOI only in an untrusted query.
 

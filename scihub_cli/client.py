@@ -1036,28 +1036,9 @@ class SciHubClient:
         # Fallback to DOI-based filename
         return self.file_manager.generate_filename(doi, html_content=None)
 
-    def download_from_file(
-        self,
-        input_file: str,
-        parallel: int = None,
-        progress_callback: ProgressCallback | None = None,
-    ) -> list[DownloadResult]:
-        """Download papers from a file containing DOIs or URLs."""
-        parallel = parallel or settings.parallel
-        parallel = max(1, parallel)
-
-        # Read input file
-        try:
-            with open(input_file, encoding="utf-8") as f:
-                lines = f.readlines()
-        except OSError as e:
-            logger.error(f"Error reading input file: {e}")
-            # A missing or unreadable input is a caller error, not an empty batch.
-            # Propagating it lets the CLI return a non-zero exit status instead of
-            # reporting a misleading successful run with zero papers.
-            raise
-
-        # Filter out comments and empty lines, and extract clean identifiers.
+    @staticmethod
+    def _extract_entries(lines: list[str]) -> list[tuple[str, str]]:
+        """Filter out comments and blank lines, then extract clean identifiers."""
         extracted_entries: list[tuple[str, str]] = []
         for line in lines:
             raw_line = (line or "").strip()
@@ -1067,6 +1048,42 @@ class SciHubClient:
             if not extracted:
                 continue
             extracted_entries.append((raw_line, extracted))
+        return extracted_entries
+
+    def download_from_file(
+        self,
+        input_file: str,
+        parallel: int = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> list[DownloadResult]:
+        """Download papers from a file containing DOIs or URLs."""
+        try:
+            with open(input_file, encoding="utf-8") as f:
+                text = f.read()
+        except OSError as e:
+            logger.error(f"Error reading input file: {e}")
+            # A missing or unreadable input is a caller error, not an empty batch.
+            # Propagating it lets the CLI return a non-zero exit status instead of
+            # reporting a misleading successful run with zero papers.
+            raise
+
+        return self.download_from_text(
+            text,
+            parallel=parallel,
+            progress_callback=progress_callback,
+        )
+
+    def download_from_text(
+        self,
+        text: str,
+        parallel: int = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> list[DownloadResult]:
+        """Download papers from in-memory DOIs/URLs, one identifier per line."""
+        parallel = parallel or settings.parallel
+        parallel = max(1, parallel)
+
+        extracted_entries = self._extract_entries((text or "").splitlines())
 
         raw_identifiers = [entry[1] for entry in extracted_entries]
         if self.academic_only:

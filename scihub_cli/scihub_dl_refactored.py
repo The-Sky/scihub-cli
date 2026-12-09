@@ -17,6 +17,7 @@ from . import __version__
 from .client import SciHubClient
 from .config.settings import settings
 from .config.user_config import user_config
+from .core.identifier_classifier import looks_like_identifier
 from .models import DownloadResult
 from .utils.logging import get_logger, setup_logging
 
@@ -93,6 +94,48 @@ def _parse_mirror_argument(value: str | None) -> list[str] | None:
     return mirrors or None
 
 
+_INPUT_SEPARATOR_PATTERN = re.compile(r"[\s,]+")
+
+
+def _split_inline_identifiers(value: str) -> list[str]:
+    return [token for token in _INPUT_SEPARATOR_PATTERN.split((value or "").strip()) if token]
+
+
+def _looks_like_inline_identifiers(value: str) -> bool:
+    tokens = _split_inline_identifiers(value)
+    return bool(tokens) and all(looks_like_identifier(token) for token in tokens)
+
+
+def _resolve_input_text(inputs: list[str], identifier_args: list[str] | None) -> str:
+    """Flatten positional arguments and ``-i`` values into a single input text.
+
+    Positional arguments keep file precedence: an argument naming an existing
+    path (or ``-`` for stdin) is read as a file even if it also parses as an
+    identifier.  Anything else that is not a bare identifier is still handed to
+    ``open`` so a typo'd filename reports a missing file instead of queuing
+    prose as identifiers and exiting 0 with an empty batch.
+    """
+    chunks: list[str] = []
+
+    for value in inputs or []:
+        candidate = (value or "").strip()
+        if not candidate:
+            continue
+        if candidate == "-":
+            chunks.append(sys.stdin.read())
+            continue
+        if not Path(candidate).exists() and _looks_like_inline_identifiers(candidate):
+            chunks.extend(_split_inline_identifiers(candidate))
+            continue
+        with open(candidate, encoding="utf-8") as f:
+            chunks.append(f.read())
+
+    for value in identifier_args or []:
+        chunks.extend(_split_inline_identifiers(value))
+
+    return "\n".join(chunks)
+
+
 def main():
     """Main entry point for the script."""
     if len(sys.argv) > 1 and sys.argv[1] == "skill":
@@ -109,7 +152,23 @@ def main():
         ),
     )
 
-    parser.add_argument("input_file", help="Text file containing DOIs or URLs (one per line)")
+    parser.add_argument(
+        "inputs",
+        nargs="*",
+        metavar="INPUT",
+        help="Text file containing DOIs or URLs (one per line), or inline identifiers",
+    )
+    parser.add_argument(
+        "-i",
+        "--identifier",
+        dest="identifiers",
+        action="append",
+        metavar="DOI",
+        help=(
+            "Identifier passed on the command line instead of a file.  Repeat the "
+            "flag, or separate several identifiers with commas and/or newlines."
+        ),
+    )
     parser.add_argument(
         "-o",
         "--output",
@@ -233,7 +292,10 @@ def main():
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose logging")
     parser.add_argument("--version", action="version", version=f"scihub-cli v{__version__}")
 
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
+
+    if not args.inputs and not args.identifiers:
+        parser.error("at least one INPUT file or -i/--identifier argument is required")
 
     # Set up logging
     setup_logging(verbose=args.verbose)
@@ -277,7 +339,8 @@ def main():
 
     # Download papers
     try:
-        results = client.download_from_file(args.input_file, args.parallel)
+        input_text = _resolve_input_text(args.inputs, args.identifiers)
+        results = client.download_from_text(input_text, args.parallel)
 
         # Print failures if any
         failures = [result for result in results if not result.success]
