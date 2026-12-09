@@ -139,7 +139,7 @@ def test_source_manager_does_not_treat_pmc_token_in_doi_url_as_pmcid():
     assert [source.name for source in chain] == ["PMC", "HTML Landing"]
 
 
-def test_source_manager_adds_openaire_after_fast_oa_sources():
+def test_source_manager_appends_openaire_and_scihub_after_fast_oa_sources():
     sources = [
         _StubSource("OpenAlex", can_handle_result=True),
         _StubSource("OpenAIRE", can_handle_result=True),
@@ -150,8 +150,10 @@ def test_source_manager_adds_openaire_after_fast_oa_sources():
     old_paper_chain = manager.get_source_chain("10.1234/example", year=2020)
     recent_paper_chain = manager.get_source_chain("10.1234/example", year=2024)
 
+    # The 2021+ branch used to drop Sci-Hub entirely, so a recent DOI whose OA
+    # sources all missed never reached the last-resort mirror.
     assert [source.name for source in old_paper_chain] == ["OpenAlex", "OpenAIRE", "Sci-Hub"]
-    assert [source.name for source in recent_paper_chain] == ["OpenAlex", "OpenAIRE"]
+    assert [source.name for source in recent_paper_chain] == ["OpenAlex", "OpenAIRE", "Sci-Hub"]
 
 
 def test_parallel_query_retains_lower_priority_url_candidates():

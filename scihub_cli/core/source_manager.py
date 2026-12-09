@@ -34,7 +34,8 @@ SLOW_SOURCES = {OPENAIRE_FALLBACK, "Sci-Hub"}
 
 
 class SourceManager:
-    """Manages multiple paper sources with intelligent routing based on publication year."""
+    """Manages multiple paper sources, routed by identifier type onto the
+    fast OA chain with Sci-Hub as the last-resort slow fallback."""
 
     def __init__(
         self,
@@ -82,9 +83,7 @@ class SourceManager:
         Strategy:
         - URLs: Direct PDF -> PMC -> HTML Landing (URL-specific handlers)
         - arXiv identifiers: arXiv first (direct match)
-        - Papers before 2021: fast OA sources, OpenAIRE, then Sci-Hub
-        - Papers 2021+: fast OA sources, then OpenAIRE
-        - Unknown year: fast OA sources, OpenAIRE, then Sci-Hub
+        - DOIs: fast OA sources, OpenAIRE, then Sci-Hub, regardless of year
 
         Args:
             doi: The DOI or identifier to route
@@ -170,25 +169,24 @@ class SourceManager:
 
         # Build source chain based on year
         if year is None:
-            # Unknown year: retain the legacy-coverage fallback after OA discovery.
             logger.info(
                 f"[Router] Year unknown for {doi}, using fast OA -> {OPENAIRE_FALLBACK} -> Sci-Hub"
             )
-            chain = self._build_chain([*OPEN_ACCESS_SOURCE_CHAIN, OPENAIRE_FALLBACK, "Sci-Hub"])
-
         elif year < self.year_threshold:
-            # Old papers: retain the legacy-coverage fallback after OA discovery.
             logger.info(
                 f"[Router] Year {year} < {self.year_threshold}, using fast OA -> {OPENAIRE_FALLBACK} -> Sci-Hub"
             )
-            chain = self._build_chain([*OPEN_ACCESS_SOURCE_CHAIN, OPENAIRE_FALLBACK, "Sci-Hub"])
-
         else:
-            # New papers: do not include the legacy-coverage fallback.
             logger.info(
-                f"[Router] Year {year} >= {self.year_threshold}, using fast OA -> {OPENAIRE_FALLBACK}"
+                f"[Router] Year {year} >= {self.year_threshold}, using fast OA -> {OPENAIRE_FALLBACK} -> Sci-Hub"
             )
-            chain = self._build_chain([*OPEN_ACCESS_SOURCE_CHAIN, OPENAIRE_FALLBACK])
+
+        # Sci-Hub is a slow source, so it is always queried last, after the
+        # fast OA sources and OpenAIRE.  The 2021+ branch previously dropped it
+        # on the assumption that recent papers were not mirrored, which left
+        # recent DOI misses ending in "no source" even when Sci-Hub had the
+        # paper; every chain now ends with the same Sci-Hub fallback.
+        chain = self._build_chain([*OPEN_ACCESS_SOURCE_CHAIN, OPENAIRE_FALLBACK, "Sci-Hub"])
 
         if (
             "OSTI" in self.sources
