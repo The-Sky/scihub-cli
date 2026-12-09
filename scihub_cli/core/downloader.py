@@ -780,7 +780,7 @@ class FileDownloader:
             break
         return False
 
-    def probe_pdf_url(self, url: str) -> bool:
+    def probe_pdf_url(self, url: str, *, referer: str | None = None) -> bool:
         """
         Probe a URL to see if it appears to serve a PDF without downloading it.
 
@@ -789,12 +789,15 @@ class FileDownloader:
         """
         response = None
         self._trace_local.last_probe_response_status = None
+        probe_headers = {"Referer": referer} if referer else {}
         try:
             HostThrottle.wait_for_slot(
                 url,
                 interval_seconds=HostThrottle.download_interval_for(url),
             )
-            response = self.session.get(url, timeout=self.timeout, stream=True)
+            response = self.session.get(
+                url, timeout=self.timeout, stream=True, headers=probe_headers
+            )
             self._trace_local.last_probe_response_status = response.status_code
 
             if response.status_code == 429:

@@ -102,6 +102,7 @@ def _probe_mirror(
         page_ms = 0.0
         status = None
         pdf_url = None
+        referer_url = None
         for url in _build_scihub_urls(mirror, doi):
             start = time.monotonic()
             html, status = downloader.get_page_content(url)
@@ -111,6 +112,7 @@ def _probe_mirror(
             candidate = parser.extract_download_url(html, mirror)
             if candidate:
                 pdf_url = candidate
+                referer_url = url
                 break
 
         last_status = status
@@ -127,7 +129,7 @@ def _probe_mirror(
         start = time.monotonic()
         pdf_bytes = None
         if mode == "probe":
-            pdf_ok = downloader.probe_pdf_url(pdf_url)
+            pdf_ok = downloader.probe_pdf_url(pdf_url, referer=referer_url)
             pdf_ms = (time.monotonic() - start) * 1000
             if pdf_ok:
                 total_ms = page_ms + pdf_ms
@@ -156,7 +158,9 @@ def _probe_mirror(
                 os.close(handle)
                 download_path = Path(temp_path)
 
-            success, error = downloader.download_file(str(pdf_url), str(download_path))
+            success, error = downloader.download_file(
+                str(pdf_url), str(download_path), referer=referer_url
+            )
             pdf_ms = (time.monotonic() - start) * 1000
             if success:
                 pdf_bytes = download_path.stat().st_size

@@ -263,6 +263,43 @@ def test_fast_fail_allowed_host_hard_captcha_skips_page_bypass():
     assert "captcha.awswaf.com" in html.lower()
 
 
+class _GatedPdfResponse:
+    status_code = 200
+    headers = {"Content-Type": "application/pdf"}
+
+    def iter_content(self, chunk_size=8192):  # noqa: ARG002
+        yield b"%PDF-1.4"
+
+
+class _RefererGatedSession:
+    def __init__(self):
+        self.seen_referer: str | None = None
+
+    def get(self, url: str, **kwargs):  # noqa: ARG002
+        headers = kwargs.get("headers") or {}
+        self.seen_referer = headers.get("Referer")
+        if self.seen_referer == "https://sci-hub.mk/10.1016/0731-7085(85)80047-9":
+            return _GatedPdfResponse()
+        return _HtmlResponse()
+
+
+def test_probe_pdf_url_sends_referer_when_given():
+    session = _RefererGatedSession()
+    downloader = FileDownloader(session=session, timeout=5)  # type: ignore[arg-type]
+    assert downloader.probe_pdf_url(
+        "https://sci.bban.top/pdf/10.1016/0731-7085%252885%252980047-9.pdf",
+        referer="https://sci-hub.mk/10.1016/0731-7085(85)80047-9",
+    )
+    assert session.seen_referer == "https://sci-hub.mk/10.1016/0731-7085(85)80047-9"
+
+
+def test_probe_pdf_url_without_referer_omits_header():
+    session = _RefererGatedSession()
+    downloader = FileDownloader(session=session, timeout=5)  # type: ignore[arg-type]
+    assert not downloader.probe_pdf_url("https://sci.bban.top/pdf/10.1016/abcd.pdf")
+    assert session.seen_referer is None
+
+
 def test_probe_pdf_url_rejects_403_challenge_html():
     downloader = FileDownloader(session=_Challenge403Session(), timeout=5, fast_fail=True)  # type: ignore[arg-type]
     assert not downloader.probe_pdf_url("https://journals.sagepub.com/content/abc.pdf")
