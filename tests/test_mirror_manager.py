@@ -1,3 +1,4 @@
+from scihub_cli.config.mirrors import MirrorConfig
 from scihub_cli.core.mirror_manager import MirrorManager
 
 
@@ -85,3 +86,14 @@ def test_mirror_health_check_rejects_block_page(monkeypatch):
     monkeypatch.setattr("scihub_cli.core.mirror_manager.requests.get", lambda *a, **k: response)
 
     assert manager._test_mirror(mirror) is False
+
+
+def test_scihub_mk_leads_the_easy_mirror_list():
+    assert MirrorConfig.get_easy_mirrors()[0] == "https://sci-hub.mk"
+    assert MirrorConfig.get_all_mirrors()[0] == "https://sci-hub.mk"
+
+
+def test_default_mirror_manager_keeps_scihub_mk_first():
+    manager = MirrorManager(timeout=1)
+
+    assert manager.mirrors[0] == "https://sci-hub.mk"

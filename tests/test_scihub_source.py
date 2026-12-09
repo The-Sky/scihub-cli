@@ -268,13 +268,11 @@ def test_scihub_source_fast_fail_rescue_reorders_tail_mirrors_by_hint(monkeypatc
       <iframe id="pdf" src="/downloads/10.1080/09593969.2015.1017773.pdf"></iframe>
     </body></html>
     """
+    no_pdf = "<html>no pdf</html>"
     responses = {
-        f"{mirrors[0]}/{formatted}": ("<html>no pdf</html>", 200),
-        f"{mirrors[0]}/{doi}": ("<html>still no pdf</html>", 200),
-        f"{mirrors[1]}/{formatted}": ("<html>no pdf</html>", 200),
-        f"{mirrors[1]}/{doi}": ("<html>still no pdf</html>", 200),
-        f"{mirrors[2]}/{formatted}": (success_html, 200),
+        f"{mirror}/{name}": (no_pdf, 200) for mirror in mirrors for name in (formatted, doi)
     }
+    responses[f"{mirrors[3]}/{formatted}"] = (success_html, 200)
 
     mirror_manager = _StubMirrorManager(mirrors)
     downloader = _StubDownloader(responses, fast_fail=True)
@@ -286,13 +284,16 @@ def test_scihub_source_fast_fail_rescue_reorders_tail_mirrors_by_hint(monkeypatc
     )
 
     url = source.get_pdf_url(doi)
-    assert url == "https://sci-hub.mk/downloads/10.1080/09593969.2015.1017773.pdf?download=true"
+    assert url == "https://sci-hub.ee/downloads/10.1080/09593969.2015.1017773.pdf?download=true"
+    # Preferred mirror stays first; the tail follows rescue hint order (mk, vg, ee).
     assert downloader.calls == [
         f"{mirrors[0]}/{formatted}",
         f"{mirrors[0]}/{doi}",
+        f"{mirrors[2]}/{formatted}",
+        f"{mirrors[2]}/{doi}",
         f"{mirrors[1]}/{formatted}",
         f"{mirrors[1]}/{doi}",
-        f"{mirrors[2]}/{formatted}",
+        f"{mirrors[3]}/{formatted}",
     ]
 
 

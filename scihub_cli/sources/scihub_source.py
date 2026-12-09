@@ -35,8 +35,8 @@ class SciHubSource(PaperSource):
         "10.2501/",
     )
     _FAST_FAIL_RESCUE_MIRROR_ORDER_HINTS = (
-        "sci-hub.vg",
         "sci-hub.mk",
+        "sci-hub.vg",
         "sci-hub.ren",
         "sci-hub.ee",
     )

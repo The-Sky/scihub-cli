@@ -23,15 +23,20 @@ class MirrorConfig:
     # (402,190 bytes starting with %PDF) on 2026-10-21; candidate domains come
     # from the list published at https://lovescihub.wordpress.com/.
     #
+    # Order records intent rather than preference: MirrorManager health-checks
+    # every easy candidate in parallel and takes whichever answers first.  On
+    # 2026-12-08 sci-hub.mk returned 200 with a PDF link, while sci-hub.ren and
+    # sci-hub.ee both returned the 403 block page, so mk leads the list.
+    #
     # MirrorManager still validates every candidate against an article-specific
     # URL before using one, so a stale entry costs a single probe inside the
     # parallel tier instead of a failed run.  Update this list when the mirrors
     # rotate; --mirror overrides it for a single invocation.
     MIRROR_TIERS = {
         MirrorTier.EASY: [
+            "https://sci-hub.mk",
             "https://sci-hub.ren",
             "https://sci-hub.ee",
-            "https://sci-hub.mk",
         ],
         MirrorTier.HARD: [],
     }
