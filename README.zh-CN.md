@@ -232,6 +232,20 @@ uv run python -m scihub_cli 输入文件.txt
 
 其中`输入文件.txt`是包含 DOI / arXiv ID / URL 的文本文件，每行一个。
 
+### 行内标识符
+
+标识符也可以直接在命令行上传入，无需写文件。用换行、逗号或空白分隔即可：
+
+```bash
+scihub-cli '10.1038/s41586-020-2649-2
+2301.12345' --output papers
+
+scihub-cli 10.1038/s41586-020-2649-2 --identifier 2301.12345 --output papers
+```
+
+`-i`/`--identifier` 可重复使用，同样接受多行或逗号分隔的列表。若某个位置参数的值
+恰好是已存在的文件，仍按文件读取，因此写错文件名会明确报错，而不是被当成标识符。
+
 ### 输入文件格式
 
 ```
@@ -265,18 +279,20 @@ scihub-cli papers.txt --email your-email@university.edu
 ### 命令行选项
 
 ```
-用法: scihub-cli [-h] [-o OUTPUT] [-m MIRROR] [-t TIMEOUT] [-r RETRIES] [-p PARALLEL]
+用法: scihub-cli [-h] [-i DOI] [-o OUTPUT] [-m MIRROR] [-t TIMEOUT] [-r RETRIES] [-p PARALLEL]
                  [--enable-core] [--fast-fail] [--no-fast-fail] [--academic-only]
                  [--no-academic-only]
-                 [--email EMAIL] [-v] [--version] 输入文件
+                 [--email EMAIL] [-v] [--version] [INPUT ...]
 
 从多个开放获取来源批量下载学术论文，并可选使用 Sci-Hub 备选源。
 
 位置参数:
-  输入文件              包含DOI或URL的文本文件（每行一个）
+  INPUT                 包含DOI或URL的文本文件（每行一个），或行内标识符
 
 选项:
   -h, --help            显示帮助信息并退出
+  -i, --identifier DOI  通过命令行传入的标识符，代替输入文件。该参数可重复，
+                        也可用逗号和/或换行分隔多个标识符。
   -o OUTPUT, --output OUTPUT
                         PDF文件的输出目录（默认: ./downloads）
   -m MIRROR, --mirror MIRROR

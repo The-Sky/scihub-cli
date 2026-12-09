@@ -249,6 +249,22 @@ uv run python -m scihub_cli input_file.txt
 
 Where `input_file.txt` is a text file containing DOIs or paper URLs, one per line.
 
+### Inline Identifiers
+
+Identifiers can also be passed on the command line instead of from a file. Separate
+them with newlines, commas or whitespace:
+
+```bash
+scihub-cli '10.1038/s41586-020-2649-2
+2301.12345' --output papers
+
+scihub-cli 10.1038/s41586-020-2649-2 --identifier 2301.12345 --output papers
+```
+
+`-i`/`--identifier` is repeatable and also accepts a multi-line or comma-separated
+blob. A positional whose value names an existing file is still read as that file, so
+a mistyped filename fails loudly rather than being treated as an identifier.
+
 ### Input File Format
 
 Create a text file with one identifier per line. Supports:
@@ -285,18 +301,20 @@ The email is saved to `~/.scihub-cli/config.json` and sent only to Unpaywall for
 ### Command-Line Options
 
 ```
-usage: scihub-cli [-h] [-o OUTPUT] [-m MIRROR] [-t TIMEOUT] [-r RETRIES] [-p PARALLEL]
+usage: scihub-cli [-h] [-i DOI] [-o OUTPUT] [-m MIRROR] [-t TIMEOUT] [-r RETRIES] [-p PARALLEL]
                   [--enable-core] [--fast-fail] [--no-fast-fail] [--academic-only]
                   [--no-academic-only]
-                  [--email EMAIL] [-v] [--version] input_file
+                  [--email EMAIL] [-v] [--version] [INPUT ...]
 
 Download academic papers from multiple open-access sources, with optional Sci-Hub fallback.
 
 positional arguments:
-  input_file            Text file containing DOIs or URLs (one per line)
+  INPUT                 Text file containing DOIs or URLs (one per line), or inline identifiers
 
 options:
   -h, --help            show this help message and exit
+  -i, --identifier DOI  Identifier passed on the command line instead of a file. Repeat the
+                        flag, or separate several identifiers with commas and/or newlines.
   -o OUTPUT, --output OUTPUT
                         Output directory for downloaded PDFs (default: ./downloads)
   -m MIRROR, --mirror MIRROR
