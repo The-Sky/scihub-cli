@@ -1,8 +1,9 @@
 import json
+import logging
 from pathlib import Path
 
 from scihub_cli.models import DownloadResult
-from scihub_cli.scihub_dl_refactored import _write_failure_report
+from scihub_cli.scihub_dl_refactored import _log_batch_summary, _write_failure_report
 
 
 def _build_result(identifier: str, success: bool, **kwargs) -> DownloadResult:
@@ -78,3 +79,30 @@ def test_write_failure_report_contains_failures(tmp_path: Path):
     assert payload["download_failures"][0]["source_attempts"]
     assert payload["download_failures"][0]["html_snapshots"]
     assert payload["md_failures"][0]["identifier"] == "10.1/fail-md"
+
+
+def test_batch_summary_lists_found_and_not_found(tmp_path: Path, caplog):
+    results = [
+        _build_result(
+            "10.1/ok",
+            True,
+            source="arXiv",
+            file_path=str(tmp_path / "ok.pdf"),
+        ),
+        _build_result("10.1/missing", False, error="No PDF found"),
+    ]
+
+    with caplog.at_level(logging.INFO, logger="scihub_cli.scihub_dl_refactored"):
+        _log_batch_summary(results)
+
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "Download summary: 1/2 papers found" in text
+    assert "Found: 10.1/ok -> ok.pdf" in text
+    assert "Not found: 10.1/missing: No PDF found" in text
+
+
+def test_batch_summary_empty_batch_logs_nothing(caplog):
+    with caplog.at_level(logging.INFO, logger="scihub_cli.scihub_dl_refactored"):
+        _log_batch_summary([])
+
+    assert not [record for record in caplog.records if "Download summary" in record.getMessage()]

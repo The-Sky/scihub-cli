@@ -77,6 +77,24 @@ def _write_failure_report(results: list[DownloadResult], output_dir: str) -> str
     return str(report_path)
 
 
+def _log_batch_summary(results: list[DownloadResult]) -> None:
+    """Log a final found/not-found list so a batch run ends with a plain answer
+    to "which papers did we get?".
+    """
+    if not results:
+        return
+    logger = get_logger(__name__)
+    found = [result for result in results if result.success]
+    not_found = [result for result in results if not result.success]
+    logger.info(f"Download summary: {len(found)}/{len(results)} papers found")
+    for result in found:
+        filename = Path(result.file_path).name if result.file_path else "unknown file"
+        logger.info(f"  Found: {result.identifier} -> {filename}")
+    for result in not_found:
+        error = result.error or "Unknown error"
+        logger.info(f"  Not found: {result.identifier}: {error}")
+
+
 def _parse_mirror_argument(value: str | None) -> list[str] | None:
     """Split a --mirror argument into an ordered, de-duplicated mirror list.
 
@@ -363,6 +381,8 @@ def main():
         report_path = _write_failure_report(results, args.output)
         if report_path:
             logger.warning(f"Failure report saved to: {report_path}")
+
+        _log_batch_summary(results)
 
         exit_code = 0 if len(failures) == 0 else 1
         if strict_md and md_failures:
