@@ -163,35 +163,35 @@ class FileDownloader:
         self._fast_fail_html_recovery_min_score = 1000
         self._fast_fail_html_recovery_max_candidates = 3
 
-        # Auto-tuning: merge per-run domain overrides into host lists.
+        # Auto-tuning: merge per-run domain overrides into per-instance host lists.
         rules = load_auto_tuning()
         if isinstance(rules, dict):
-            self.__class__._FAST_FAIL_LIGHTWEIGHT_BYPASS_HOSTS = _merge_domain_list(
+            self._FAST_FAIL_LIGHTWEIGHT_BYPASS_HOSTS = _merge_domain_list(
                 self._FAST_FAIL_LIGHTWEIGHT_BYPASS_HOSTS,
                 add=rules.get("fast_fail_lightweight_bypass_hosts_add"),
                 drop=rules.get("fast_fail_lightweight_bypass_hosts_drop"),
             )
-            self.__class__._FAST_FAIL_SKIP_CHALLENGE_DOWNLOAD_HOSTS = _merge_domain_list(
+            self._FAST_FAIL_SKIP_CHALLENGE_DOWNLOAD_HOSTS = _merge_domain_list(
                 self._FAST_FAIL_SKIP_CHALLENGE_DOWNLOAD_HOSTS,
                 add=rules.get("fast_fail_skip_challenge_download_hosts_add"),
                 drop=rules.get("fast_fail_skip_challenge_download_hosts_drop"),
             )
-            self.__class__._FAST_FAIL_PAGE_BYPASS_HOSTS = _merge_domain_list(
+            self._FAST_FAIL_PAGE_BYPASS_HOSTS = _merge_domain_list(
                 self._FAST_FAIL_PAGE_BYPASS_HOSTS,
                 add=rules.get("fast_fail_page_bypass_hosts_add"),
                 drop=rules.get("fast_fail_page_bypass_hosts_drop"),
             )
-            self.__class__._FAST_FAIL_SKIP_PAGE_BYPASS_HOSTS = _merge_domain_list(
+            self._FAST_FAIL_SKIP_PAGE_BYPASS_HOSTS = _merge_domain_list(
                 self._FAST_FAIL_SKIP_PAGE_BYPASS_HOSTS,
                 add=rules.get("fast_fail_skip_page_bypass_hosts_add"),
                 drop=rules.get("fast_fail_skip_page_bypass_hosts_drop"),
             )
-            self.__class__._ACADEMIC_HOST_MARKERS = _merge_domain_list(
+            self._ACADEMIC_HOST_MARKERS = _merge_domain_list(
                 self._ACADEMIC_HOST_MARKERS,
                 add=rules.get("academic_host_markers_add"),
                 drop=rules.get("academic_host_markers_drop"),
             )
-            self.__class__._NON_ACADEMIC_HOST_MARKERS = _merge_domain_list(
+            self._NON_ACADEMIC_HOST_MARKERS = _merge_domain_list(
                 self._NON_ACADEMIC_HOST_MARKERS,
                 add=rules.get("non_academic_host_markers_add"),
                 drop=rules.get("non_academic_host_markers_drop"),
@@ -1441,15 +1441,14 @@ class FileDownloader:
             return True
         return looks_like_pdf_download_path(path=path, query=query)
 
-    @classmethod
-    def _is_obvious_non_academic_host(cls, host: str) -> bool:
+    def _is_obvious_non_academic_host(self, host: str) -> bool:
         if not host:
             return False
         if host.endswith(".edu") or host.endswith(".gov") or ".ac." in host:
             return False
-        if any(marker in host for marker in cls._ACADEMIC_HOST_MARKERS):
+        if any(marker in host for marker in self._ACADEMIC_HOST_MARKERS):
             return False
-        return any(marker in host for marker in cls._NON_ACADEMIC_HOST_MARKERS)
+        return any(marker in host for marker in self._NON_ACADEMIC_HOST_MARKERS)
 
     def _should_fast_fail_non_academic_url(self, url: str) -> bool:
         if not self.fast_fail:

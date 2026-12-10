@@ -198,6 +198,9 @@ class SciHubClient:
             # OpenAIRE is a sequential fallback after faster OA sources.
             sources.append(OpenAireSource(timeout=self.timeout, fast_fail=self.fast_fail))
 
+            # SemanticScholarSource is exported and tested but intentionally not
+            # wired here: its rate-limit cooldown makes it a targeted, manual
+            # fallback rather than part of the default chain.
             self.source_manager = SourceManager(
                 sources=sources,
                 year_threshold=settings.year_threshold,
@@ -953,7 +956,6 @@ class SciHubClient:
         for candidate in self._derive_pmc_fallback_download_candidates(
             primary_url=primary_url,
             source=source,
-            fast_fail=self.fast_fail,
         ):
             _add(candidate)
 
@@ -998,7 +1000,7 @@ class SciHubClient:
 
     @staticmethod
     def _derive_pmc_fallback_download_candidates(
-        *, primary_url: str, source: str | None, fast_fail: bool = False
+        *, primary_url: str, source: str | None
     ) -> list[str]:
         """
         Derive alternate PMC download endpoints for challenge-prone PMC PDF links.
@@ -1025,7 +1027,6 @@ class SciHubClient:
             return []
         pmc_id = match.group(1).upper()
 
-        del fast_fail
         return [
             f"https://pmc.ncbi.nlm.nih.gov/articles/{pmc_id}/pdf/",
             f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmc_id}&blobtype=pdf",
