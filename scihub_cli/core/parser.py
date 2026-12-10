@@ -34,6 +34,19 @@ class ContentParser:
         "cf-turnstile",
         "/api/verify-turnstile",
     )
+    # Markers on Sci-Hub's "we don't have this article, request it" page.  The
+    # same tokens live in the block list above, so a page whose only hits are
+    # these markers is a *missing paper*, not a blocked mirror: the working
+    # mirror must not be blacklisted just because the article is absent.
+    _SCIHUB_NOT_FOUND_TOKENS = frozenset(
+        {
+            "scientific mutual aid community",
+            "you can request this article",
+            "no matching proxies found",
+            "please try searching the corresponding doi again",
+            "you can close this page and check later if the article has been downloaded",
+        }
+    )
 
     def __init__(self):
         pass
@@ -138,7 +151,18 @@ class ContentParser:
         if not html_content:
             return False
         lowered = html_content.lower()
-        return any(token in lowered for token in cls._SCIHUB_BLOCK_TOKENS)
+        block_hits = [token for token in cls._SCIHUB_BLOCK_TOKENS if token in lowered]
+        if not block_hits:
+            return False
+        return not all(token in cls._SCIHUB_NOT_FOUND_TOKENS for token in block_hits)
+
+    @classmethod
+    def _looks_like_scihub_not_found_page(cls, html_content: str) -> bool:
+        """True when Sci-Hub serves its "article missing, request it" page."""
+        if not html_content:
+            return False
+        lowered = html_content.lower()
+        return any(token in lowered for token in cls._SCIHUB_NOT_FOUND_TOKENS)
 
     def _fix_url_format(self, url: str, mirror: str) -> str:
         """Fix common URL formatting issues."""

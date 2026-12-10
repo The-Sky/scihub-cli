@@ -27,6 +27,7 @@ class SciHubSource(PaperSource):
     _FAST_FAIL_RESCUE_PREFIXES = (
         "10.1002/",
         "10.1016/",
+        "10.1021/",
         "10.1057/",
         "10.1080/",
         "10.1108/",
@@ -241,9 +242,7 @@ class SciHubSource(PaperSource):
             )
             if html_content and status_code == 200:
                 referer_url = fallback_url
-                download_url = self._extract_download_url_guarded(
-                    html_content, mirror, referer_url
-                )
+                download_url = self._extract_download_url_guarded(html_content, mirror, referer_url)
 
         if download_url:
             self.last_referer = referer_url
