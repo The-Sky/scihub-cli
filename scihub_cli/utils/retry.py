@@ -7,7 +7,6 @@ import time
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
-from functools import wraps
 from typing import Any
 
 from ..utils.logging import get_logger
@@ -195,78 +194,6 @@ def _retry_delay(
     return max(exponential, retry_after_value, 0.0)
 
 
-def with_retry(
-    retry_config: RetryConfig, exceptions: tuple = (Exception,), logger_name: str | None = None
-):
-    """Decorator for adding retry logic to functions."""
-
-    def decorator(func: Callable) -> Callable:
-        @wraps(func)
-        def wrapper(*args, **kwargs) -> Any:
-            last_exception = None
-            retry_logger = get_logger(logger_name) if logger_name else logger
-
-            for attempt in range(retry_config.max_attempts):
-                try:
-                    return func(*args, **kwargs)
-                except exceptions as e:
-                    last_exception = e
-                    if attempt < retry_config.max_attempts - 1:
-                        # Calculate delay with exponential backoff
-                        delay = _retry_delay(retry_config, attempt, e)
-                        if delay is None:
-                            retry_logger.warning(
-                                "Retry-After is outside the safe retry budget; stopping retries"
-                            )
-                            break
-                        retry_logger.warning(
-                            f"Attempt {attempt + 1}/{retry_config.max_attempts} failed: {e}. "
-                            f"Retrying in {delay:.1f} seconds..."
-                        )
-                        time.sleep(delay)
-                    else:
-                        retry_logger.error(
-                            f"All {retry_config.max_attempts} attempts failed. Last error: {e}"
-                        )
-
-            raise last_exception
-
-        return wrapper
-
-    return decorator
-
-
-def retry_operation(
-    operation: Callable,
-    retry_config: RetryConfig,
-    operation_name: str = "operation",
-    *args,
-    **kwargs,
-) -> Any:
-    """Retry an operation with the given configuration."""
-    last_exception = None
-
-    for attempt in range(retry_config.max_attempts):
-        try:
-            return operation(*args, **kwargs)
-        except Exception as e:
-            last_exception = e
-            if attempt < retry_config.max_attempts - 1:
-                delay = _retry_delay(retry_config, attempt, e)
-                if delay is None:
-                    logger.warning(
-                        "%s returned an unsafe Retry-After hint; stopping retries", operation_name
-                    )
-                    break
-                logger.debug(
-                    f"{operation_name} failed (attempt {attempt + 1}), retrying in {delay:.1f}s..."
-                )
-                time.sleep(delay)
-
-    logger.debug(f"{operation_name} failed after {retry_config.max_attempts} attempts")
-    raise last_exception
-
-
 def retry_with_classification(
     operation: Callable, retry_config: RetryConfig, operation_name: str = "operation"
 ) -> Any:
@@ -310,7 +237,9 @@ def retry_with_classification(
                 time.sleep(delay)
 
     logger.debug(f"{operation_name} failed after {retry_config.max_attempts} attempts")
-    raise last_exception
+    raise last_exception or RetryableError(
+        f"{operation_name} exhausted {retry_config.max_attempts} attempts"
+    )
 
 
 def classify_http_error(status_code: int) -> bool:

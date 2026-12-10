@@ -29,7 +29,7 @@ MIRROR_HEALTHCHECK_MAX_PAGE_BYTES = 512 * 1024
 class MirrorManager:
     """Manages mirror selection and testing."""
 
-    def __init__(self, mirrors: list[str] | None = None, timeout: int = None):
+    def __init__(self, mirrors: list[str] | None = None, timeout: int | None = None):
         # Preserve an explicitly empty list.  It is useful for callers that
         # want to disable the Sci-Hub source without falling back to defaults.
         self.mirrors = list(mirrors) if mirrors is not None else MirrorConfig.get_all_mirrors()

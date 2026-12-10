@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import requests
 from requests.adapters import HTTPAdapter
 
+from ..config.domains import FAST_FAIL_SKIP_PDF_HOSTS_NO_HINDAWI
 from ..core.pdf_link_extractor import derive_publisher_pdf_candidates, should_try_html_landing
 from ..utils.logging import get_logger
 from ..utils.retry import (
@@ -24,13 +25,7 @@ logger = get_logger(__name__)
 class UnpaywallSource(PaperSource):
     """Unpaywall open access paper source."""
 
-    _FAST_FAIL_SKIP_PDF_HOSTS = (
-        "sciencedirect.com",
-        "onlinelibrary.wiley.com",
-        "tandfonline.com",
-        "academic.oup.com",
-        "scispace.com",
-    )
+    _FAST_FAIL_SKIP_PDF_HOSTS = FAST_FAIL_SKIP_PDF_HOSTS_NO_HINDAWI
 
     def __init__(self, email: str, timeout: int = 30, *, fast_fail: bool = False):
         """

@@ -9,6 +9,7 @@ This is the backward-compatible interface that uses the new modular architecture
 import argparse
 import json
 import logging
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -375,8 +376,6 @@ def main():
     mirrors = _parse_mirror_argument(args.mirror)
     md_output_dir = args.md_output
     if args.to_md and not md_output_dir:
-        import os
-
         md_output_dir = os.path.join(args.output, "md")
 
     client = SciHubClient(
@@ -403,7 +402,6 @@ def main():
 
     # Download papers.  When a live display is in use it forwards warnings
     # and notable info into its message area while the batch runs.
-    batch_display: BatchDisplay | None = None
     console_restored = False
     if interactive:
         batch_display = BatchDisplay(sys.stdout)
@@ -480,18 +478,24 @@ def main():
 class SciHubDownloader:
     """Legacy interface for backward compatibility."""
 
-    def __init__(self, output_dir=None, mirror=None, timeout=None, retries=None):
+    def __init__(
+        self,
+        output_dir: str | None = None,
+        mirror: str | None = None,
+        timeout: int | None = None,
+        retries: int | None = None,
+    ):
         """Initialize with legacy interface."""
         mirrors = _parse_mirror_argument(mirror)
         self.client = SciHubClient(
             output_dir=output_dir, mirrors=mirrors, timeout=timeout, retries=retries
         )
 
-    def download_paper(self, identifier):
+    def download_paper(self, identifier: str):
         """Download a paper (legacy interface)."""
         return self.client.download_paper(identifier)
 
-    def download_from_file(self, input_file, parallel=None):
+    def download_from_file(self, input_file: str, parallel: int | None = None):
         """Download from file (legacy interface)."""
         return self.client.download_from_file(input_file, parallel)
 

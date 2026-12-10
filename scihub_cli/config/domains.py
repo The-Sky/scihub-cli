@@ -191,6 +191,26 @@ FAST_FAIL_SKIP_PAGE_BYPASS_HOSTS = (
     "methods.sagepub.com",
 )
 
+# Challenge-heavy hosts whose direct PDF links typically need an extra
+# challenge round; in fast-fail mode sources skip fetching PDFs from these.
+FAST_FAIL_SKIP_PDF_HOSTS = (
+    "sciencedirect.com",
+    "onlinelibrary.wiley.com",
+    "tandfonline.com",
+    "academic.oup.com",
+    "downloads.hindawi.com",
+    "scispace.com",
+)
+
+# Same list without Hindawi's download host.
+FAST_FAIL_SKIP_PDF_HOSTS_NO_HINDAWI = (
+    "sciencedirect.com",
+    "onlinelibrary.wiley.com",
+    "tandfonline.com",
+    "academic.oup.com",
+    "scispace.com",
+)
+
 # --- Academic / non-academic host markers (used by downloader) ---
 
 ACADEMIC_HOST_MARKERS = (

@@ -4,7 +4,6 @@ Multi-source paper download system.
 
 from .arxiv_source import ArxivSource
 from .base import PaperSource
-from .base_oai_source import BASESource
 from .core_source import CORESource
 from .direct_pdf_source import DirectPDFSource
 from .europe_pmc_oa_source import EuropePMCOASource
@@ -31,5 +30,4 @@ __all__ = [
     "OSTISource",
     "PMCSource",
     "HTMLLandingSource",
-    "BASESource",
 ]

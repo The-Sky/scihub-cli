@@ -3,6 +3,8 @@ Core downloader implementation with single responsibility.
 """
 
 import os
+import shutil
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -92,7 +94,7 @@ class FileDownloader:
     def __init__(
         self,
         session: requests.Session | None = None,
-        timeout: int = None,
+        timeout: int | None = None,
         fast_fail: bool = False,
         retries: int | None = None,
         download_deadline_seconds: float | None = None,
@@ -293,8 +295,6 @@ class FileDownloader:
         logger.debug(f"Downloading to {output_path}")
         url = normalize_download_url(url)
         # Ensure output directory exists before attempting download
-        import os
-
         output_dir = os.path.dirname(output_path)
         if output_dir:
             os.makedirs(output_dir, exist_ok=True)
@@ -520,6 +520,71 @@ class FileDownloader:
             out.append(event)
         return out
 
+    def _rank_html_candidates(
+        self,
+        html_events: list[dict[str, Any]],
+        visited_urls: set[str],
+        min_score: int,
+    ) -> list[tuple[str, int]]:
+        """Rank PDF candidates extracted from HTML events, deduped and score-sorted."""
+        ranked_candidates: dict[str, int] = {}
+        order: dict[str, int] = {}
+        order_counter = 0
+        for event in html_events:
+            html = event.get("html")
+            base_url = event.get("url")
+            if not isinstance(html, str) or not isinstance(base_url, str):
+                continue
+            for score, candidate in extract_ranked_pdf_candidates(html, base_url):
+                if score < min_score:
+                    continue
+                normalized = normalize_recovery_url(candidate)
+                if not normalized or normalized in visited_urls:
+                    continue
+                if normalized not in order:
+                    order[normalized] = order_counter
+                    order_counter += 1
+                best = ranked_candidates.get(normalized, -1)
+                if score > best:
+                    ranked_candidates[normalized] = score
+
+        return sorted(
+            ranked_candidates.items(),
+            key=lambda item: (-item[1], order[item[0]]),
+        )
+
+    def _execute_html_recovery(
+        self,
+        *,
+        output_path: str,
+        progress_callback: Callable[[int, int | None], None] | None,
+        candidates: list[tuple[str, int]],
+        visited_urls: set[str],
+        depth: int,
+        log_label: str,
+        summary_label: str,
+    ) -> tuple[bool, str | None]:
+        errors: list[tuple[str, str]] = []
+        for candidate, _score in candidates:
+            visited_urls.add(candidate)
+            logger.debug(f"[{log_label}] Trying extracted candidate: {candidate}")
+            success, error = self.download_file(
+                candidate,
+                output_path,
+                progress_callback,
+                _html_recovery_depth=depth,
+                _visited_urls=visited_urls,
+            )
+            if success:
+                logger.debug(
+                    f"[{log_label}] Successfully downloaded via extracted candidate: {candidate}"
+                )
+                return True, None
+            errors.append((candidate, error or "Download failed"))
+
+        detail = "; ".join(f"{candidate} => {reason}" for candidate, reason in errors)
+        return False, f"{summary_label} tried {len(errors)} extracted candidate URLs: {detail}"
+
     def _recover_from_html_candidates(
         self,
         *,
@@ -531,58 +596,19 @@ class FileDownloader:
     ) -> tuple[bool, str | None]:
         if not html_events:
             return False, None
-
-        ranked_candidates: dict[str, int] = {}
-        order: dict[str, int] = {}
-        order_counter = 0
-        for event in html_events:
-            html = event.get("html")
-            base_url = event.get("url")
-            if not isinstance(html, str) or not isinstance(base_url, str):
-                continue
-            for score, candidate in extract_ranked_pdf_candidates(html, base_url):
-                if score < self._html_recovery_min_score:
-                    continue
-                normalized = normalize_recovery_url(candidate)
-                if not normalized or normalized in visited_urls:
-                    continue
-                if normalized not in order:
-                    order[normalized] = order_counter
-                    order_counter += 1
-                best = ranked_candidates.get(normalized, -1)
-                if score > best:
-                    ranked_candidates[normalized] = score
-
-        if not ranked_candidates:
-            return False, None
-
-        candidates = sorted(
-            ranked_candidates.items(),
-            key=lambda item: (-item[1], order[item[0]]),
+        candidates = self._rank_html_candidates(
+            html_events, visited_urls, self._html_recovery_min_score
         )
-        errors: list[tuple[str, str]] = []
-
-        for candidate, _score in candidates:
-            visited_urls.add(candidate)
-            logger.debug(f"[HTML Recovery] Trying extracted candidate: {candidate}")
-            success, error = self.download_file(
-                candidate,
-                output_path,
-                progress_callback,
-                _html_recovery_depth=next_depth,
-                _visited_urls=visited_urls,
-            )
-            if success:
-                logger.debug(
-                    f"[HTML Recovery] Successfully downloaded via extracted candidate: {candidate}"
-                )
-                return True, None
-            errors.append((candidate, error or "Download failed"))
-
-        detail = "; ".join(f"{candidate} => {reason}" for candidate, reason in errors)
-        return (
-            False,
-            f"HTML recovery tried {len(errors)} extracted candidate URLs: {detail}",
+        if not candidates:
+            return False, None
+        return self._execute_html_recovery(
+            output_path=output_path,
+            progress_callback=progress_callback,
+            candidates=candidates,
+            visited_urls=visited_urls,
+            depth=next_depth,
+            log_label="HTML Recovery",
+            summary_label="HTML recovery",
         )
 
     def _try_fast_fail_html_recovery(
@@ -593,62 +619,21 @@ class FileDownloader:
         html_events: list[dict[str, Any]],
         visited_urls: set[str],
     ) -> tuple[bool, str | None]:
-        if not self.fast_fail:
+        if not self.fast_fail or not html_events:
             return False, None
-        if not html_events:
+        candidates = self._rank_html_candidates(
+            html_events, visited_urls, self._fast_fail_html_recovery_min_score
+        )[: self._fast_fail_html_recovery_max_candidates]
+        if not candidates:
             return False, None
-
-        ranked_candidates: dict[str, int] = {}
-        order: dict[str, int] = {}
-        order_counter = 0
-        for event in html_events:
-            html = event.get("html")
-            base_url = event.get("url")
-            if not isinstance(html, str) or not isinstance(base_url, str):
-                continue
-            for score, candidate in extract_ranked_pdf_candidates(html, base_url):
-                if score < self._fast_fail_html_recovery_min_score:
-                    continue
-                normalized = normalize_recovery_url(candidate)
-                if not normalized or normalized in visited_urls:
-                    continue
-                if normalized not in order:
-                    order[normalized] = order_counter
-                    order_counter += 1
-                best = ranked_candidates.get(normalized, -1)
-                if score > best:
-                    ranked_candidates[normalized] = score
-
-        if not ranked_candidates:
-            return False, None
-
-        candidates = sorted(
-            ranked_candidates.items(),
-            key=lambda item: (-item[1], order[item[0]]),
-        )
-        errors: list[tuple[str, str]] = []
-
-        for candidate, _score in candidates[: self._fast_fail_html_recovery_max_candidates]:
-            visited_urls.add(candidate)
-            logger.debug(f"[Fast-Fail HTML] Trying extracted candidate: {candidate}")
-            success, error = self.download_file(
-                candidate,
-                output_path,
-                progress_callback,
-                _html_recovery_depth=self._html_recovery_max_depth + 1,
-                _visited_urls=visited_urls,
-            )
-            if success:
-                logger.debug(
-                    f"[Fast-Fail HTML] Successfully downloaded via extracted candidate: {candidate}"
-                )
-                return True, None
-            errors.append((candidate, error or "Download failed"))
-
-        detail = "; ".join(f"{candidate} => {reason}" for candidate, reason in errors)
-        return (
-            False,
-            f"fast-fail HTML recovery tried {len(errors)} extracted candidate URLs: {detail}",
+        return self._execute_html_recovery(
+            output_path=output_path,
+            progress_callback=progress_callback,
+            candidates=candidates,
+            visited_urls=visited_urls,
+            depth=self._html_recovery_max_depth + 1,
+            log_label="Fast-Fail HTML",
+            summary_label="fast-fail HTML recovery",
         )
 
     def _try_fast_fail_lightweight_bypass(
@@ -879,10 +864,6 @@ class FileDownloader:
             PermanentError: For 404, 403, invalid PDF content
             RetryableError: For timeouts, 408/429/5xx errors, connection issues
         """
-        import os
-        import shutil
-        import tempfile
-
         response = None
         try:
             self._check_deadline(deadline_ts)
@@ -992,12 +973,9 @@ class FileDownloader:
 
             total_bytes = self._content_length(response)
             self._check_declared_size(total_bytes)
-            # Download to temporary location first
-            temp_fd, temp_path = tempfile.mkstemp(suffix=".pdf")
-            bytes_downloaded = 0
             deadline_state = {"ts": deadline_ts, "extensions": 0}
 
-            def _check_deadline_with_progress() -> None:
+            def _check_deadline_with_progress(bytes_downloaded: int) -> None:
                 current_deadline = deadline_state["ts"]
                 if current_deadline is None:
                     return
@@ -1020,45 +998,15 @@ class FileDownloader:
                     return
                 self._check_deadline(current_deadline)
 
-            try:
-                with os.fdopen(temp_fd, "wb") as f:
-                    for chunk in response.iter_content(chunk_size=settings.CHUNK_SIZE):
-                        _check_deadline_with_progress()
-                        if chunk:
-                            bytes_downloaded += len(chunk)
-                            self._check_download_size(bytes_downloaded)
-                            f.write(chunk)
-                            if progress_callback:
-                                progress_callback(bytes_downloaded, total_bytes)
-
-                # Verify it's actually a PDF by checking file header
-                with open(temp_path, "rb") as f:
-                    header = f.read(4)
-                    if header != b"%PDF":
-                        os.unlink(temp_path)
-                        raise PermanentError(
-                            "Downloaded file is not a valid PDF (missing PDF header)"
-                        )
-
-                # If valid, move to final destination
-                _check_deadline_with_progress()
-                shutil.move(temp_path, output_path)
-                return True, None
-
-            except (PermanentError, RetryableError):
-                # Clean up temp file and re-raise
-                if os.path.exists(temp_path):
-                    os.unlink(temp_path)
-                raise
-            except Exception:
-                # Clean up temp file on other errors
-                if os.path.exists(temp_path):
-                    os.unlink(temp_path)
-                raise
-            finally:
-                close = getattr(response, "close", None)
-                if callable(close):
-                    close()
+            self._write_streamed_pdf(
+                response,
+                output_path,
+                progress_callback,
+                total_bytes=total_bytes,
+                invalid_pdf_message="Downloaded file is not a valid PDF (missing PDF header)",
+                check_deadline=_check_deadline_with_progress,
+            )
+            return True, None
 
         except requests.Timeout as e:
             raise RetryableError("Download timeout") from e
@@ -1084,10 +1032,6 @@ class FileDownloader:
             import cloudscraper
         except ImportError:
             return False, "cloudscraper not installed (pip install cloudscraper)"
-
-        import os
-        import shutil
-        import tempfile
 
         response = None
         try:
@@ -1119,36 +1063,14 @@ class FileDownloader:
 
             total_bytes = self._content_length(response)
             self._check_declared_size(total_bytes)
-            temp_fd, temp_path = tempfile.mkstemp(suffix=".pdf")
-            bytes_downloaded = 0
-
-            try:
-                with os.fdopen(temp_fd, "wb") as f:
-                    for chunk in response.iter_content(chunk_size=settings.CHUNK_SIZE):
-                        if chunk:
-                            bytes_downloaded += len(chunk)
-                            self._check_download_size(bytes_downloaded)
-                            f.write(chunk)
-                            if progress_callback:
-                                progress_callback(bytes_downloaded, total_bytes)
-
-                with open(temp_path, "rb") as f:
-                    header = f.read(4)
-                    if header != b"%PDF":
-                        os.unlink(temp_path)
-                        return False, "Downloaded file is not a valid PDF"
-
-                shutil.move(temp_path, output_path)
-                return True, None
-
-            except Exception:
-                if os.path.exists(temp_path):
-                    os.unlink(temp_path)
-                raise
-            finally:
-                close = getattr(response, "close", None)
-                if callable(close):
-                    close()
+            self._write_streamed_pdf(
+                response,
+                output_path,
+                progress_callback,
+                total_bytes=total_bytes,
+                invalid_pdf_message="Downloaded file is not a valid PDF",
+            )
+            return True, None
 
         except Exception as e:
             logger.debug(f"[cloudscraper] Download failed: {e}")
@@ -1181,11 +1103,6 @@ class FileDownloader:
             from curl_cffi import requests as cf_requests
         except ImportError:
             return False, "curl_cffi not installed (pip install curl-cffi)"
-
-        import os
-        import shutil
-        import tempfile
-        from urllib.parse import urlparse
 
         response = None
         try:
@@ -1261,46 +1178,65 @@ class FileDownloader:
 
             total_bytes = self._content_length(response)
             self._check_declared_size(total_bytes)
-            # Download to temporary location first
-            temp_fd, temp_path = tempfile.mkstemp(suffix=".pdf")
-
-            try:
-                bytes_downloaded = 0
-                with os.fdopen(temp_fd, "wb") as f:
-                    for chunk in response.iter_content(chunk_size=settings.CHUNK_SIZE):
-                        if chunk:
-                            bytes_downloaded += len(chunk)
-                            self._check_download_size(bytes_downloaded)
-                            f.write(chunk)
-                            if progress_callback:
-                                progress_callback(bytes_downloaded, total_bytes)
-
-                # Verify it's actually a PDF
-                with open(temp_path, "rb") as f:
-                    header = f.read(4)
-                    if header != b"%PDF":
-                        os.unlink(temp_path)
-                        return False, "Downloaded file is not a valid PDF"
-
-                # Move to final destination
-                shutil.move(temp_path, output_path)
-                logger.debug(f"[curl_cffi] Successfully downloaded {bytes_downloaded} bytes")
-                return True, None
-
-            except Exception:
-                if os.path.exists(temp_path):
-                    os.unlink(temp_path)
-                raise
-            finally:
-                close = getattr(response, "close", None)
-                if callable(close):
-                    close()
+            bytes_downloaded = self._write_streamed_pdf(
+                response,
+                output_path,
+                progress_callback,
+                total_bytes=total_bytes,
+                invalid_pdf_message="Downloaded file is not a valid PDF",
+            )
+            logger.debug(f"[curl_cffi] Successfully downloaded {bytes_downloaded} bytes")
+            return True, None
 
         except Exception as e:
             logger.debug(f"[curl_cffi] Download failed: {e}")
             return False, str(e)
         finally:
             self._close_response(response)
+
+    def _write_streamed_pdf(
+        self,
+        response: Any,
+        output_path: str,
+        progress_callback: Callable[[int, int | None], None] | None,
+        *,
+        total_bytes: int | None,
+        invalid_pdf_message: str,
+        check_deadline: Callable[[int], None] | None = None,
+    ) -> int:
+        """Stream a response body into a temp file, verify the PDF header, and move it.
+
+        Returns the number of bytes written. Raises PermanentError when the
+        payload is not a PDF; the temp file is cleaned up on every failure path.
+        ``check_deadline`` (if given) is invoked with the bytes written so far
+        before each chunk and once before the final move.
+        """
+        temp_fd, temp_path = tempfile.mkstemp(suffix=".pdf")
+        bytes_downloaded = 0
+        try:
+            with os.fdopen(temp_fd, "wb") as f:
+                for chunk in response.iter_content(chunk_size=settings.CHUNK_SIZE):
+                    if check_deadline:
+                        check_deadline(bytes_downloaded)
+                    if chunk:
+                        bytes_downloaded += len(chunk)
+                        self._check_download_size(bytes_downloaded)
+                        f.write(chunk)
+                        if progress_callback:
+                            progress_callback(bytes_downloaded, total_bytes)
+
+            with open(temp_path, "rb") as f:
+                header = f.read(4)
+                if header != b"%PDF":
+                    raise PermanentError(invalid_pdf_message)
+
+            if check_deadline:
+                check_deadline(bytes_downloaded)
+            shutil.move(temp_path, output_path)
+        finally:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
+        return bytes_downloaded
 
     @staticmethod
     def _close_response(response: Any) -> None:
@@ -1601,9 +1537,6 @@ class FileDownloader:
             from curl_cffi import requests as cf_requests
         except ImportError:
             return None, None
-
-        import time
-        from urllib.parse import urlparse
 
         try:
             # Extract domain for rate limiting

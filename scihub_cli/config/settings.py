@@ -4,7 +4,6 @@ Application settings and configuration for Sci-Hub CLI.
 
 import os
 from pathlib import Path
-from typing import Any
 
 
 class Settings:
@@ -96,29 +95,6 @@ class Settings:
                 os.chmod(self.log_file, 0o600)
             except OSError:
                 pass
-
-    def get_dict(self) -> dict[str, Any]:
-        """Return settings as dictionary."""
-        return {
-            "output_dir": self.output_dir,
-            "timeout": self.timeout,
-            "retries": self.retries,
-            "parallel": self.parallel,
-            "batch_delay": self.batch_delay,
-            "use_cache": self.use_cache,
-            "max_file_size": self.max_file_size,
-            "email": self.email,
-            "year_threshold": self.year_threshold,
-            "enable_year_routing": self.enable_year_routing,
-            "log_dir": self.log_dir,
-            "log_file": self.log_file,
-        }
-
-    def update(self, **kwargs):
-        """Update settings with provided values."""
-        for key, value in kwargs.items():
-            if hasattr(self, key):
-                setattr(self, key, value)
 
 
 # Global settings instance

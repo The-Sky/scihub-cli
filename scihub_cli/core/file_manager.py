@@ -37,7 +37,7 @@ class FileManager:
 
     def __init__(
         self,
-        output_dir: str = None,
+        output_dir: str | None = None,
         *,
         reservation_lock_ttl: float | None = None,
     ):

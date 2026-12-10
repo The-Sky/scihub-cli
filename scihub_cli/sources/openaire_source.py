@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlparse
 import requests
 from requests.adapters import HTTPAdapter
 
+from ..config.domains import FAST_FAIL_SKIP_PDF_HOSTS
 from ..core.pdf_link_extractor import derive_publisher_pdf_candidates, should_try_html_landing
 from ..utils.logging import get_logger
 from ..utils.retry import (
@@ -32,14 +33,7 @@ class OpenAireSource(PaperSource):
 
     _RATE_LIMIT_COOLDOWN_SECONDS = 120
 
-    _FAST_FAIL_SKIP_PDF_HOSTS = (
-        "sciencedirect.com",
-        "onlinelibrary.wiley.com",
-        "tandfonline.com",
-        "academic.oup.com",
-        "downloads.hindawi.com",
-        "scispace.com",
-    )
+    _FAST_FAIL_SKIP_PDF_HOSTS = FAST_FAIL_SKIP_PDF_HOSTS
 
     def __init__(self, timeout: int = 30, *, fast_fail: bool = False):
         self.fast_fail = fast_fail

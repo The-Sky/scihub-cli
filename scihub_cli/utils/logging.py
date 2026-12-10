@@ -9,7 +9,7 @@ import sys
 def setup_logging(
     verbose: bool = False,
     quiet: bool = False,
-    log_file: str = None,
+    log_file: str | None = None,
     console: bool = True,
 ) -> logging.Logger:
     """Set up logging configuration.

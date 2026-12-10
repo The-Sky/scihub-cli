@@ -107,17 +107,9 @@ def load_auto_tuning() -> dict:
     return merged
 
 
-def save_auto_tuning(rules: dict) -> Path:
-    path = get_auto_tuning_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(rules, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
-
-
 __all__ = [
     "DEFAULT_RULES",
     "get_auto_tuning_path",
     "load_auto_tuning",
-    "save_auto_tuning",
     "_merge_domain_list",
 ]
