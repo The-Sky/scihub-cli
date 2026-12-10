@@ -31,7 +31,7 @@ class OSTISource(PaperSource):
         if not osti_id:
             return None
         pdf_url = f"https://www.osti.gov/servlets/purl/{osti_id}"
-        logger.info(f"[OSTI] Using direct PDF endpoint: {pdf_url}")
+        logger.debug(f"[OSTI] Using direct PDF endpoint: {pdf_url}")
         return pdf_url
 
     @classmethod

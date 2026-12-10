@@ -32,6 +32,12 @@ scihub-cli papers.txt --output papers --to-md --md-output papers/markdown
 # Tune a large batch
 scihub-cli papers.txt --output papers --parallel 4 --timeout 30 --retries 2
 
+# Rerun a batch quietly, re-downloading only papers missing from the output directory
+scihub-cli papers.txt --output papers -q
+
+# Ignore cached files and download everything again
+scihub-cli papers.txt --output papers --force
+
 # See all downloader options
 scihub-cli --help
 ```

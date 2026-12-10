@@ -23,7 +23,9 @@ logger = get_logger(__name__)
 
 
 class FileManager:
-    """Handles file operations and naming."""
+    """Handles file operations, naming, and the local download index."""
+
+    DOWNLOAD_INDEX_FILENAME = ".download-index.json"
 
     # A lock with an owner that cannot be inspected (for example, a legacy
     # empty sidecar or a lock left by a process on another host) is retained
@@ -56,6 +58,11 @@ class FileManager:
         self._reservation_lock = Lock()
         self._reservations: dict[str, str] = {}
         self._reservation_tokens: dict[str, str] = {}
+
+        # A persistent map of identifier -> downloaded file lets repeated runs
+        # skip papers that are already in the output directory.
+        self._index_lock = Lock()
+        self._download_index: dict[str, dict] | None = None
 
         # Clean up locks left by an earlier process before the first reservation.
         # The cleanup is deliberately conservative: active local owners are
@@ -109,6 +116,122 @@ class FileManager:
     def get_output_path(self, filename: str) -> str:
         """Get full output path for a filename."""
         return os.path.join(self.output_dir, filename)
+
+    # ------------------------------------------------------------------
+    # Download index: identifier -> previously downloaded file
+    # ------------------------------------------------------------------
+
+    def download_index_path(self) -> str:
+        """Return the path of the persistent download index sidecar."""
+        return os.path.join(self.output_dir, self.DOWNLOAD_INDEX_FILENAME)
+
+    def load_download_index(self) -> dict[str, dict]:
+        """Load the persisted identifier -> file map, reading it at most once."""
+        with self._index_lock:
+            if self._download_index is not None:
+                return self._download_index
+            self._download_index = self._read_download_index()
+            return self._download_index
+
+    def find_cached_download(self, *keys: str | None) -> dict | None:
+        """Return the index record for the first key that maps to a usable file.
+
+        A record is usable only when the referenced file still exists and is
+        at least ``settings.MIN_FILE_SIZE`` bytes, so truncated leftovers from
+        an interrupted run are re-downloaded instead of reported as cached.
+        """
+        index = self.load_download_index()
+        for key in keys:
+            if not key:
+                continue
+            record = index.get(str(key).strip().lower())
+            if not isinstance(record, dict):
+                continue
+            file_path = record.get("file_path")
+            if not isinstance(file_path, str):
+                continue
+            if os.path.isfile(file_path) and os.path.getsize(file_path) >= settings.MIN_FILE_SIZE:
+                record = dict(record)
+                record["file_path"] = file_path
+                return record
+        return None
+
+    def find_existing_by_identifier(self, identifier: str) -> str | None:
+        """Locate a deterministic filename for an identifier already on disk.
+
+        This is a safety net for output directories written by older versions
+        (or copied by hand) that predate the download index: DOIs and other
+        identifiers normalize to a stable ``doi/with_underscores.pdf`` name
+        when no title metadata is available.
+        """
+        candidate = self._clean_filename((identifier or "").strip().replace("/", "_"))
+        if not candidate:
+            return None
+        path = self.get_output_path(f"{candidate}.pdf")
+        if os.path.isfile(path) and os.path.getsize(path) >= settings.MIN_FILE_SIZE:
+            return path
+        return None
+
+    def record_download(
+        self,
+        keys: list[str] | None,
+        file_path: str,
+        file_size: int | None = None,
+        source: str | None = None,
+    ) -> None:
+        """Record a completed download in the index and persist it atomically."""
+        if not keys:
+            return
+        try:
+            size = int(file_size) if file_size is not None else os.path.getsize(file_path)
+        except OSError:
+            size = 0
+        entry = {
+            "file_path": file_path,
+            "file_size": size,
+            "source": source,
+            "fetched_at": time.time(),
+        }
+        with self._index_lock:
+            if self._download_index is None:
+                self._download_index = self._read_download_index()
+            for key in keys:
+                cleaned = (key or "").strip().lower()
+                if cleaned:
+                    self._download_index[cleaned] = entry
+            self._write_download_index(self._download_index)
+
+    def _read_download_index(self) -> dict[str, dict]:
+        try:
+            with open(self.download_index_path(), "rb") as index_file:
+                raw = index_file.read(1_000_000)
+        except OSError:
+            return {}
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return {}
+        if not isinstance(payload, dict) or not isinstance(payload.get("entries"), dict):
+            return {}
+        entries = {
+            str(key): value
+            for key, value in payload["entries"].items()
+            if isinstance(value, dict) and isinstance(value.get("file_path"), str)
+        }
+        return entries
+
+    def _write_download_index(self, entries: dict[str, dict]) -> None:
+        payload = {"version": 1, "entries": entries}
+        path = self.download_index_path()
+        tmp_path = f"{path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as tmp_file:
+                json.dump(payload, tmp_file)
+            os.replace(tmp_path, path)
+        except OSError as e:
+            logger.debug(f"Could not persist download index: {e}")
+            with suppress(FileNotFoundError):
+                os.unlink(tmp_path)
 
     def reserve_output_path(self, filename: str) -> str:
         """Return a collision-free output path and reserve it for a download.

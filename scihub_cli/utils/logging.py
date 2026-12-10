@@ -6,8 +6,18 @@ import logging
 import sys
 
 
-def setup_logging(verbose: bool = False, log_file: str = None) -> logging.Logger:
-    """Set up logging configuration."""
+def setup_logging(
+    verbose: bool = False,
+    quiet: bool = False,
+    log_file: str = None,
+    console: bool = True,
+) -> logging.Logger:
+    """Set up logging configuration.
+
+    ``console=False`` keeps output file-only (used when the live batch
+    display renders progress itself), returning a logger that forwards
+    records to handlers installed by the caller.
+    """
     # Import here to avoid circular imports
     from ..config.settings import settings
 
@@ -22,20 +32,22 @@ def setup_logging(verbose: bool = False, log_file: str = None) -> logging.Logger
             print(f"Warning: Could not reconfigure console to UTF-8: {e}", file=sys.stderr)
 
     # Set logging level
-    level = logging.DEBUG if verbose else logging.INFO
+    if quiet:
+        level = logging.WARNING
+    elif verbose:
+        level = logging.DEBUG
+    else:
+        level = logging.INFO
 
     # Use provided log file or default
     log_file_path = log_file or settings.log_file
 
     # Configure logging
-    logging.basicConfig(
-        level=level,
-        format=settings.LOG_FORMAT,
-        handlers=[
-            logging.FileHandler(log_file_path, encoding="utf-8"),
-            logging.StreamHandler(sys.stdout),
-        ],
-    )
+    handlers: list[logging.Handler] = [logging.FileHandler(log_file_path, encoding="utf-8")]
+    if console:
+        handlers.append(logging.StreamHandler(sys.stdout))
+
+    logging.basicConfig(level=level, format=settings.LOG_FORMAT, handlers=handlers)
 
     return logging.getLogger(__name__)
 

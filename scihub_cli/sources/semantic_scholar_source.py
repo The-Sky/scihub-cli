@@ -87,9 +87,9 @@ class SemanticScholarSource(PaperSource):
             logger.debug(f"[Semantic Scholar] No PDF URL available for {doi}")
             return None
         if self._should_skip_pdf_url(pdf_url):
-            logger.info(f"[Semantic Scholar] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
+            logger.debug(f"[Semantic Scholar] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
             return None
-        logger.info(f"[Semantic Scholar] Found OA paper: {doi}")
+        logger.debug(f"[Semantic Scholar] Found OA paper: {doi}")
         logger.debug(f"[Semantic Scholar] PDF URL: {pdf_url}")
         return pdf_url
 
@@ -107,7 +107,7 @@ class SemanticScholarSource(PaperSource):
             cooldown = (
                 self._rate_limited_until - time.monotonic() if self._rate_limited_until else 0
             )
-            logger.info(
+            logger.debug(
                 "[Semantic Scholar] Skipping API due to recent rate limit (cooldown %.0fs)",
                 cooldown,
             )
@@ -153,7 +153,7 @@ class SemanticScholarSource(PaperSource):
                     derived = self._derive_pdf_from_landing_urls(landing_candidates)
                     if derived:
                         if self._should_skip_pdf_url(derived):
-                            logger.info(
+                            logger.debug(
                                 "[Semantic Scholar] Fast-fail skip derived PDF candidate: %s",
                                 derived,
                             )

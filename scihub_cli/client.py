@@ -93,6 +93,8 @@ class SciHubClient:
         fast_fail: bool = False,
         download_deadline_seconds: float | None = None,
         academic_only: bool = False,
+        use_cache: bool | None = None,
+        force: bool = False,
     ):
         """Initialize client with optional dependency injection."""
 
@@ -101,6 +103,8 @@ class SciHubClient:
         self.timeout = timeout or settings.timeout
         self.retry_config = RetryConfig(max_attempts=retries or settings.retries)
         self.email = email or settings.email
+        self.use_cache = settings.use_cache if use_cache is None else bool(use_cache)
+        self.force = bool(force)
 
         self.convert_to_md = convert_to_md
         self.md_output_dir = md_output_dir
@@ -189,7 +193,7 @@ class SciHubClient:
             if self.enable_core:
                 sources.append(CORESource(api_key=settings.core_api_key, timeout=self.timeout))
             else:
-                logger.info("CORE source disabled by configuration")
+                logger.debug("CORE source disabled by configuration")
 
             # OpenAIRE is a sequential fallback after faster OA sources.
             sources.append(OpenAireSource(timeout=self.timeout, fast_fail=self.fast_fail))
@@ -218,7 +222,13 @@ class SciHubClient:
                 identifier = cleaned_identifier
 
             doi = self.doi_processor.normalize_doi(identifier)
-            logger.info(f"Downloading paper: {doi}")
+            logger.debug(f"Downloading paper: {doi}")
+
+            if self.use_cache and not self.force:
+                cached = self._find_cached_result(identifier=identifier, doi=doi)
+                if cached is not None:
+                    logger.debug(f"Using cached file for {identifier}: {cached.file_path}")
+                    return cached
 
             if self.fast_fail and should_fast_fail_url(identifier, doi):
                 error = "Fast-fail: non-academic or non-document URL"
@@ -244,6 +254,39 @@ class SciHubClient:
                 error=str(e),
             )
 
+    def _find_cached_result(self, identifier: str, doi: str | None) -> DownloadResult | None:
+        """Return a synthetic success result when the identifier already has a file.
+
+        The cached path may come from the persistent download index or from a
+        deterministic filename scan (older output directories without an index).
+        """
+        manager = self.file_manager
+        record = None
+        if hasattr(manager, "find_cached_download"):
+            record = manager.find_cached_download(doi, identifier)
+        if record is None and hasattr(manager, "find_existing_by_identifier"):
+            existing = manager.find_existing_by_identifier(doi or identifier)
+            if existing:
+                record = {"file_path": existing, "source": "cache"}
+        if record is None:
+            return None
+
+        file_path = record.get("file_path")
+        try:
+            file_size = os.path.getsize(file_path)
+        except OSError:
+            return None
+        return DownloadResult(
+            identifier=identifier,
+            normalized_identifier=doi or identifier,
+            success=True,
+            cached=True,
+            file_path=file_path,
+            file_size=file_size,
+            source="cache",
+            download_time=0.0,
+        )
+
     def _download_single_paper(
         self,
         identifier: str,
@@ -267,7 +310,7 @@ class SciHubClient:
                 logger.debug(f"Failed to resolve ScienceDirect PII: {e}")
                 resolved = None
             if resolved:
-                logger.info(f"Resolved ScienceDirect PII to DOI: {resolved}")
+                logger.debug(f"Resolved ScienceDirect PII to DOI: {resolved}")
                 normalized_identifier = resolved
 
         def _build_result(
@@ -447,7 +490,7 @@ class SciHubClient:
                     )
                     if candidate_source:
                         attempted_sources.add(candidate_source)
-                    logger.info(
+                    logger.debug(
                         f"Downloading via candidate URL ({index}/{len(download_candidates)}): {candidate_url}"
                     )
                     push_trace = getattr(self.downloader, "push_trace_context", None)
@@ -469,7 +512,8 @@ class SciHubClient:
                         )
                     referer = None
                     if candidate_source == "Sci-Hub" or "bban.top" in candidate_url.lower():
-                        for s in self.source_manager.sources.values():
+                        sources_attr = getattr(self.source_manager, "sources", {}) or {}
+                        for s in sources_attr.values():
                             if s.name == "Sci-Hub":
                                 referer = getattr(s, "last_referer", None)
                                 break
@@ -506,12 +550,13 @@ class SciHubClient:
 
                     lowered_candidate = candidate_url.lower()
                     if "sci-hub" in lowered_candidate or "bban.top" in lowered_candidate:
-                        logger.warning("Sci-Hub download failed, invalidating mirror cache")
-                        scihub = [
-                            s for s in self.source_manager.sources.values() if s.name == "Sci-Hub"
-                        ]
+                        logger.debug("Sci-Hub download failed, invalidating mirror cache")
+                        sources_attr = getattr(self.source_manager, "sources", {}) or {}
+                        scihub = [s for s in sources_attr.values() if s.name == "Sci-Hub"]
                         if scihub:
-                            scihub[0].mirror_manager.invalidate_cache()
+                            invalidate = getattr(scihub[0], "mirror_manager", None)
+                            if invalidate is not None:
+                                invalidate.invalidate_cache()
 
                     failure_reason = error_msg or "Download failed"
                     source_attempts.append(
@@ -558,7 +603,7 @@ class SciHubClient:
             )
 
             fallback_round += 1
-            logger.info(
+            logger.debug(
                 f"Retrying sources after download failure (round {fallback_round}/{max_fallback_rounds})"
             )
             source_attempts.append(
@@ -651,7 +696,15 @@ class SciHubClient:
                 md_error = str(e)
 
         file_size = os.path.getsize(output_path)
-        logger.info(f"Successfully downloaded {normalized_identifier} ({file_size} bytes)")
+        if self.use_cache:
+            record_download = getattr(self.file_manager, "record_download", None)
+            if callable(record_download):
+                keys = [key for key in (normalized_identifier, identifier) if key]
+                try:
+                    record_download(keys, output_path, file_size, source)
+                except Exception as e:
+                    logger.debug(f"Failed to record download index entry: {e}")
+        logger.debug(f"Successfully downloaded {normalized_identifier} ({file_size} bytes)")
         return _build_result(
             success=True,
             file_path=output_path,
@@ -1056,6 +1109,8 @@ class SciHubClient:
         input_file: str,
         parallel: int = None,
         progress_callback: ProgressCallback | None = None,
+        result_callback: Callable[[DownloadResult], None] | None = None,
+        task_start_callback: Callable[[str], None] | None = None,
     ) -> list[DownloadResult]:
         """Download papers from a file containing DOIs or URLs."""
         try:
@@ -1072,6 +1127,8 @@ class SciHubClient:
             text,
             parallel=parallel,
             progress_callback=progress_callback,
+            result_callback=result_callback,
+            task_start_callback=task_start_callback,
         )
 
     def download_from_text(
@@ -1079,6 +1136,8 @@ class SciHubClient:
         text: str,
         parallel: int = None,
         progress_callback: ProgressCallback | None = None,
+        result_callback: Callable[[DownloadResult], None] | None = None,
+        task_start_callback: Callable[[str], None] | None = None,
     ) -> list[DownloadResult]:
         """Download papers from in-memory DOIs/URLs, one identifier per line."""
         parallel = parallel or settings.parallel
@@ -1105,7 +1164,7 @@ class SciHubClient:
                 if _should_keep((original, identifier))
             ]
             dropped = total_before_filter - len(extracted_entries)
-            logger.info(
+            logger.debug(
                 "Academic-only filter enabled: kept %s/%s identifiers (dropped %s non-academic or non-document URLs)",
                 len(extracted_entries),
                 total_before_filter,
@@ -1133,7 +1192,7 @@ class SciHubClient:
             representative = select_best_identifier_variant(variants)
             tasks.append((dedupe_key, representative, entries))
 
-        logger.info(
+        logger.debug(
             "Found %s papers to download (%s unique after normalization)",
             len(extracted_entries),
             len(tasks),
@@ -1141,21 +1200,42 @@ class SciHubClient:
 
         unique_results: list[DownloadResult | None] = [None] * len(tasks)
 
+        def _notify_result(result: DownloadResult) -> None:
+            if result_callback is None:
+                return
+            try:
+                result_callback(result)
+            except Exception as e:
+                logger.debug(f"result_callback failed: {e}")
+
+        def _notify_task_start(identifier: str) -> None:
+            if task_start_callback is None:
+                return
+            try:
+                task_start_callback(identifier)
+            except Exception as e:
+                logger.debug(f"task_start_callback failed: {e}")
+
+        for _normalized, identifier, _entries in tasks:
+            _notify_task_start(identifier)
+
         if parallel == 1 or len(tasks) <= 1:
             for i, (_normalized, identifier, _entries) in enumerate(tasks):
-                logger.info(f"Processing {i + 1}/{len(tasks)}: {identifier}")
+                logger.debug(f"Processing {i + 1}/{len(tasks)}: {identifier}")
                 unique_results[i] = self.download_paper(
                     identifier, progress_callback=progress_callback
                 )
+                _notify_result(unique_results[i])
 
-                # Add a small delay between sequential downloads
-                if i < len(tasks) - 1:
-                    time.sleep(2)
+                # Delay between sequential downloads is now configurable;
+                # 0 (the default) keeps batches fast.
+                if i < len(tasks) - 1 and settings.batch_delay > 0:
+                    time.sleep(settings.batch_delay)
         else:
             from concurrent.futures import ThreadPoolExecutor, as_completed
 
             workers = min(parallel, len(tasks))
-            logger.info(f"Downloading {len(tasks)} unique papers with {workers} workers")
+            logger.debug(f"Downloading {len(tasks)} unique papers with {workers} workers")
 
             def _download_one(index: int, identifier: str) -> tuple[int, DownloadResult]:
                 return index, self.download_paper(identifier, progress_callback=progress_callback)
@@ -1168,6 +1248,7 @@ class SciHubClient:
                 for future in as_completed(future_to_index):
                     index, result = future.result()
                     unique_results[index] = result
+                    _notify_result(result)
 
         results: list[DownloadResult | None] = [None] * len(raw_identifiers)
         for task_index, (_dedupe_key, _representative, entries) in enumerate(tasks):
@@ -1189,7 +1270,7 @@ class SciHubClient:
         results = [result for result in results if result is not None]
 
         successful = sum(1 for result in results if result.success)
-        logger.info(f"Downloaded {successful}/{len(raw_identifiers)} papers")
+        logger.debug(f"Downloaded {successful}/{len(raw_identifiers)} papers")
 
         return results
 

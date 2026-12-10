@@ -92,10 +92,10 @@ class UnpaywallSource(PaperSource):
         pdf_url = metadata.get("pdf_url")
         if pdf_url:
             if self._should_skip_pdf_url(pdf_url):
-                logger.info(f"[Unpaywall] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
+                logger.debug(f"[Unpaywall] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
                 return None
             oa_status = metadata.get("oa_status", "unknown")
-            logger.info(f"[Unpaywall] Found OA paper (status: {oa_status}): {doi}")
+            logger.debug(f"[Unpaywall] Found OA paper (status: {oa_status}): {doi}")
             logger.debug(f"[Unpaywall] PDF URL: {pdf_url}")
             return pdf_url
         else:
@@ -217,7 +217,7 @@ class UnpaywallSource(PaperSource):
                     derived = self._derive_pdf_from_landing_url(landing_url)
                     if derived:
                         if self._should_skip_pdf_url(derived):
-                            logger.info(
+                            logger.debug(
                                 f"[Unpaywall] Fast-fail skip derived PDF candidate: {derived}"
                             )
                         else:

@@ -71,13 +71,13 @@ class MirrorManager:
             return self._cached_mirror
 
         # Cache miss or expired - find working mirror
-        logger.info("Finding working mirror...")
+        logger.debug("Finding working mirror...")
         mirror = self._find_working_mirror()
 
         # Cache the result
         self._cached_mirror = mirror
         self._cache_time = time.time()
-        logger.info(f"Cached mirror for {self._cache_duration}s: {mirror}")
+        logger.debug(f"Cached mirror for {self._cache_duration}s: {mirror}")
 
         return mirror
 
@@ -92,13 +92,13 @@ class MirrorManager:
     def invalidate_cache(self):
         """Invalidate cached mirror (call when mirror fails)."""
         if self._cached_mirror:
-            logger.info(f"Invalidating cached mirror: {self._cached_mirror}")
+            logger.debug(f"Invalidating cached mirror: {self._cached_mirror}")
             self.mark_failed(self._cached_mirror)
 
     def mark_failed(self, mirror: str) -> None:
         """Mark a mirror as failed and blacklist it temporarily."""
         self._failed_mirrors[mirror] = time.time()
-        logger.info(f"Added {mirror} to blacklist for {self._blacklist_duration}s")
+        logger.debug(f"Added {mirror} to blacklist for {self._blacklist_duration}s")
         if mirror == self._cached_mirror:
             self._cached_mirror = None
             self._cache_time = None
@@ -123,7 +123,7 @@ class MirrorManager:
     def _find_working_mirror(self) -> str:
         """Find a working mirror using tiered parallel strategy."""
         # Tier 1: Easy mirrors first (test in parallel)
-        logger.info("[Tier 1] Testing easy mirrors in parallel...")
+        logger.debug("[Tier 1] Testing easy mirrors in parallel...")
         easy_mirrors = [
             m
             for m in self.mirrors
@@ -134,11 +134,11 @@ class MirrorManager:
         if easy_mirrors:
             result = self._test_mirrors_parallel(easy_mirrors, allow_403=False)
             if result:
-                logger.info(f"SUCCESS: Using easy mirror: {result}")
+                logger.debug(f"SUCCESS: Using easy mirror: {result}")
                 return result
 
         # Tier 2: Hard mirrors (test in parallel)
-        logger.info("[Tier 2] Easy mirrors failed, testing hard mirrors in parallel...")
+        logger.debug("[Tier 2] Easy mirrors failed, testing hard mirrors in parallel...")
         hard_mirrors = [
             m
             for m in self.mirrors
@@ -149,7 +149,7 @@ class MirrorManager:
         if hard_mirrors:
             result = self._test_mirrors_parallel(hard_mirrors, allow_403=True)
             if result:
-                logger.info(f"SUCCESS: Using hard mirror: {result}")
+                logger.debug(f"SUCCESS: Using hard mirror: {result}")
                 return result
 
         # All candidates were filtered out by blacklist: do a one-time forced retest.
@@ -163,13 +163,13 @@ class MirrorManager:
             if easy_all:
                 result = self._test_mirrors_parallel(easy_all, allow_403=False)
                 if result:
-                    logger.info(f"SUCCESS: Using easy mirror after blacklist fallback: {result}")
+                    logger.debug(f"SUCCESS: Using easy mirror after blacklist fallback: {result}")
                     self._failed_mirrors.pop(result, None)
                     return result
             if hard_all:
                 result = self._test_mirrors_parallel(hard_all, allow_403=True)
                 if result:
-                    logger.info(f"SUCCESS: Using hard mirror after blacklist fallback: {result}")
+                    logger.debug(f"SUCCESS: Using hard mirror after blacklist fallback: {result}")
                     self._failed_mirrors.pop(result, None)
                     return result
 
@@ -248,7 +248,7 @@ class MirrorManager:
                 logger.debug(f"FAIL: {mirror} article health page was empty or too large")
                 return False
             if page[:4] == b"%PDF":
-                logger.info(f"HEALTHY: {mirror} returned the probe article as a PDF")
+                logger.debug(f"HEALTHY: {mirror} returned the probe article as a PDF")
                 return True
 
             html = page.decode("utf-8", errors="replace")
@@ -259,7 +259,7 @@ class MirrorManager:
             if not candidate or not self._looks_like_pdf_candidate(candidate):
                 logger.debug(f"FAIL: {mirror} exposed no PDF link for {self.probe_doi}")
                 return False
-            logger.info(f"HEALTHY: {mirror} exposed a PDF link for {self.probe_doi}")
+            logger.debug(f"HEALTHY: {mirror} exposed a PDF link for {self.probe_doi}")
             return True
         except requests.RequestException as e:
             logger.debug(f"FAIL: {mirror} failed: {e}")

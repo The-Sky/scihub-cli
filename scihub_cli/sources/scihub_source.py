@@ -95,12 +95,12 @@ class SciHubSource(PaperSource):
                 now = time.monotonic()
                 if now < self._blocked_until:
                     remaining = int(self._blocked_until - now)
-                    logger.info(
+                    logger.debug(
                         f"[Sci-Hub] Skipping mirror attempts (cooldown {remaining}s remaining)"
                     )
                     return None
             if fast_fail and self._should_skip_fast_fail_for_low_confidence_doi(doi):
-                logger.info(f"[Sci-Hub] Fast-fail skip low-confidence DOI pattern: {doi}")
+                logger.debug(f"[Sci-Hub] Fast-fail skip low-confidence DOI pattern: {doi}")
                 return None
             fast_fail_rescue = fast_fail and self._is_fast_fail_rescue_doi(doi)
             total_budget = (
@@ -149,11 +149,11 @@ class SciHubSource(PaperSource):
                 if deadline is not None:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        logger.info(f"[Sci-Hub] Fast-fail budget exhausted for {doi}")
+                        logger.debug(f"[Sci-Hub] Fast-fail budget exhausted for {doi}")
                         break
                     page_timeout = max(1.0, min(page_timeout_cap, remaining))
                 if mirror != preferred_mirror:
-                    logger.info(f"[Sci-Hub] Switching mirror to {mirror} for {doi}")
+                    logger.debug(f"[Sci-Hub] Switching mirror to {mirror} for {doi}")
                 download_url, page_ok, blocked = self._get_download_url_from_mirror(
                     mirror,
                     doi,

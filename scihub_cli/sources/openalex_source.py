@@ -85,10 +85,10 @@ class OpenAlexSource(PaperSource):
         pdf_url = metadata.get("pdf_url")
         if pdf_url:
             if self._should_skip_pdf_url(pdf_url):
-                logger.info(f"[OpenAlex] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
+                logger.debug(f"[OpenAlex] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
                 return None
             oa_status = metadata.get("oa_status", "unknown")
-            logger.info(f"[OpenAlex] Found OA paper (status: {oa_status}): {doi}")
+            logger.debug(f"[OpenAlex] Found OA paper (status: {oa_status}): {doi}")
             logger.debug(f"[OpenAlex] PDF URL: {pdf_url}")
             return pdf_url
         logger.warning(f"[OpenAlex] No direct PDF URL for {doi}")
@@ -122,7 +122,7 @@ class OpenAlexSource(PaperSource):
             cooldown = (
                 self._rate_limited_until - time.monotonic() if self._rate_limited_until else 0
             )
-            logger.info(
+            logger.debug(
                 "[OpenAlex] Skipping API due to recent rate limit (cooldown %.0fs)", cooldown
             )
             return None
@@ -224,7 +224,7 @@ class OpenAlexSource(PaperSource):
                     derived = self._derive_pdf_from_landing_urls(landing_candidates)
                     if derived:
                         if self._should_skip_pdf_url(derived):
-                            logger.info(
+                            logger.debug(
                                 f"[OpenAlex] Fast-fail skip derived PDF candidate: {derived}"
                             )
                         else:

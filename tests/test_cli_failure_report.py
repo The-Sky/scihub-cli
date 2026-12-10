@@ -96,8 +96,9 @@ def test_batch_summary_lists_found_and_not_found(tmp_path: Path, caplog):
         _log_batch_summary(results)
 
     text = "\n".join(record.getMessage() for record in caplog.records)
-    assert "Download summary: 1/2 papers found" in text
-    assert "Found: 10.1/ok -> ok.pdf" in text
+    assert "Download summary: 1/2 papers found (1 new, 0 cached, 1 failed)" in text
+    assert "[1/2] 10.1/ok — arXiv (0.0s)" in text
+    assert "[2/2] 10.1/missing — FAILED: No PDF found" in text
     assert "Not found: 10.1/missing: No PDF found" in text
 
 

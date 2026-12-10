@@ -248,7 +248,7 @@ class HTMLLandingSource(PaperSource):
             candidates=prefetch_candidates,
         ):
             selected = prefetch_candidates[0]
-            logger.info(f"[HTML Landing] Using deterministic prefetch candidate: {selected}")
+            logger.debug(f"[HTML Landing] Using deterministic prefetch candidate: {selected}")
             return selected
         prefetched = None
         if not self._should_defer_prefetch_probe(host=host, fast_fail=fast_fail):
@@ -354,7 +354,7 @@ class HTMLLandingSource(PaperSource):
             return None
 
         best = candidates[0]
-        logger.info(f"[HTML Landing] Extracted PDF URL: {best}")
+        logger.debug(f"[HTML Landing] Extracted PDF URL: {best}")
         return best
 
     def _extract_candidates_from_html(self, *, html: str, base_url: str) -> list[str]:
@@ -431,7 +431,7 @@ class HTMLLandingSource(PaperSource):
         for candidate in candidates[: self._MAX_PROBE_CANDIDATES]:
             try:
                 if probe_pdf_url(candidate):
-                    logger.info(f"[HTML Landing] Extracted PDF URL ({mode} probed): {candidate}")
+                    logger.debug(f"[HTML Landing] Extracted PDF URL ({mode} probed): {candidate}")
                     return candidate
             except Exception as e:
                 logger.debug(f"[HTML Landing] Probe failed for {candidate}: {e}")

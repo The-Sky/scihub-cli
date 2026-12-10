@@ -17,6 +17,12 @@ class Settings:
     # Keep the default conservative so multiple requests to the same OA host
     # do not trigger provider rate limits during ordinary batch downloads.
     DEFAULT_PARALLEL = 4
+    # Pause between sequential (parallel=1) downloads.  Per-host politeness is
+    # already handled by the host throttle, so the batch no longer pays a
+    # blanket two-second pause per paper.
+    DEFAULT_BATCH_DELAY = 0.0
+    # Skip already-downloaded papers unless --force is passed.
+    DEFAULT_USE_CACHE = True
     # No default email - user must configure
 
     # File and content validation
@@ -41,6 +47,10 @@ class Settings:
         self.timeout = int(os.getenv("SCIHUB_TIMEOUT", self.DEFAULT_TIMEOUT))
         self.retries = int(os.getenv("SCIHUB_RETRIES", self.DEFAULT_RETRIES))
         self.parallel = int(os.getenv("SCIHUB_PARALLEL", self.DEFAULT_PARALLEL))
+        self.batch_delay = float(os.getenv("SCIHUB_BATCH_DELAY", self.DEFAULT_BATCH_DELAY))
+        self.use_cache = (
+            os.getenv("SCIHUB_USE_CACHE", str(self.DEFAULT_USE_CACHE)).lower() == "true"
+        )
         configured_max_file_size = int(
             os.getenv("SCIHUB_MAX_FILE_SIZE", self.DEFAULT_MAX_FILE_SIZE)
         )
@@ -94,6 +104,8 @@ class Settings:
             "timeout": self.timeout,
             "retries": self.retries,
             "parallel": self.parallel,
+            "batch_delay": self.batch_delay,
+            "use_cache": self.use_cache,
             "max_file_size": self.max_file_size,
             "email": self.email,
             "year_threshold": self.year_threshold,

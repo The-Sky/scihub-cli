@@ -258,12 +258,12 @@ def retry_operation(
                         "%s returned an unsafe Retry-After hint; stopping retries", operation_name
                     )
                     break
-                logger.info(
+                logger.debug(
                     f"{operation_name} failed (attempt {attempt + 1}), retrying in {delay:.1f}s..."
                 )
                 time.sleep(delay)
 
-    logger.error(f"{operation_name} failed after {retry_config.max_attempts} attempts")
+    logger.debug(f"{operation_name} failed after {retry_config.max_attempts} attempts")
     raise last_exception
 
 
@@ -292,7 +292,7 @@ def retry_with_classification(
                         "%s returned an unsafe Retry-After hint; stopping retries", operation_name
                     )
                     break
-                logger.info(
+                logger.debug(
                     f"{operation_name} failed (attempt {attempt + 1}), retrying in {delay:.1f}s..."
                 )
                 time.sleep(delay)
@@ -304,12 +304,12 @@ def retry_with_classification(
                     retry_config.base_delay * (retry_config.backoff_multiplier**attempt),
                     retry_config.max_delay,
                 )
-                logger.warning(
+                logger.debug(
                     f"{operation_name} failed with unknown error (attempt {attempt + 1}), retrying in {delay:.1f}s..."
                 )
                 time.sleep(delay)
 
-    logger.error(f"{operation_name} failed after {retry_config.max_attempts} attempts")
+    logger.debug(f"{operation_name} failed after {retry_config.max_attempts} attempts")
     raise last_exception
 
 

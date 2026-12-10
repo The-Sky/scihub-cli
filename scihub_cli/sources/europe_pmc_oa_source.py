@@ -79,9 +79,9 @@ class EuropePMCOASource(PaperSource):
             pdf_url = self._pmcid_pdf_url(pmcid)
         if pdf_url:
             if self._should_skip_pdf_url(pdf_url):
-                logger.info(f"[Europe PMC OA] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
+                logger.debug(f"[Europe PMC OA] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
                 return None
-            logger.info(f"[Europe PMC OA] Found OA paper: {doi}")
+            logger.debug(f"[Europe PMC OA] Found OA paper: {doi}")
             logger.debug(f"[Europe PMC OA] PDF URL: {pdf_url}")
             return pdf_url
         return None

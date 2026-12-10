@@ -77,7 +77,7 @@ class ArxivSource(PaperSource):
         try:
             response = self.session.head(pdf_url, timeout=self.timeout, allow_redirects=True)
             if response.status_code == 200:
-                logger.info(f"[arXiv] Found paper: {arxiv_id}")
+                logger.debug(f"[arXiv] Found paper: {arxiv_id}")
                 return pdf_url
             else:
                 logger.warning(f"[arXiv] Paper not found: {arxiv_id} (HTTP {response.status_code})")

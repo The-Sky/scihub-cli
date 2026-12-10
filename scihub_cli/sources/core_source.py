@@ -231,7 +231,7 @@ class CORESource(PaperSource):
         pdf_url = metadata.get("pdf_url")
 
         if pdf_url:
-            logger.info(f"[CORE] Found PDF for {doi}")
+            logger.debug(f"[CORE] Found PDF for {doi}")
             logger.debug(f"[CORE] PDF URL: {pdf_url}")
             return pdf_url
         else:

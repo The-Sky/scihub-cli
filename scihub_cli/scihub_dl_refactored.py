@@ -8,6 +8,7 @@ This is the backward-compatible interface that uses the new modular architecture
 
 import argparse
 import json
+import logging
 import re
 import sys
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from .config.settings import settings
 from .config.user_config import user_config
 from .core.identifier_classifier import looks_like_identifier
 from .models import DownloadResult
+from .utils.display import BatchDisplay, DisplayHandler
 from .utils.logging import get_logger, setup_logging
 
 
@@ -27,6 +29,7 @@ def _result_to_dict(result: DownloadResult) -> dict:
         "identifier": result.identifier,
         "normalized_identifier": result.normalized_identifier,
         "success": result.success,
+        "cached": result.cached,
         "source": result.source,
         "download_url": result.download_url,
         "file_path": result.file_path,
@@ -77,19 +80,45 @@ def _write_failure_report(results: list[DownloadResult], output_dir: str) -> str
     return str(report_path)
 
 
-def _log_batch_summary(results: list[DownloadResult]) -> None:
-    """Log a final found/not-found list so a batch run ends with a plain answer
-    to "which papers did we get?".
+def _log_batch_summary(results: list[DownloadResult], verbose: bool = False) -> None:
+    """Print one result line per paper plus a compact batch summary.
+
+    Downloaded and cached papers get an INFO line each; failures get a
+    WARNING.  The final summary counts new vs cached downloads and lists
+    misses; the found-detail list is only printed in verbose mode.
     """
     if not results:
         return
     logger = get_logger(__name__)
-    found = [result for result in results if result.success]
+    total = len(results)
+    downloaded = [result for result in results if result.success and not result.cached]
+    cached = [result for result in results if result.success and result.cached]
     not_found = [result for result in results if not result.success]
-    logger.info(f"Download summary: {len(found)}/{len(results)} papers found")
-    for result in found:
-        filename = Path(result.file_path).name if result.file_path else "unknown file"
-        logger.info(f"  Found: {result.identifier} -> {filename}")
+
+    for index, result in enumerate(results, start=1):
+        label = f"[{index}/{total}] {result.identifier}"
+        if result.cached:
+            filename = Path(result.file_path).name if result.file_path else "unknown file"
+            logger.info(f"{label} — cached ({filename})")
+        elif result.success:
+            logger.info(
+                f"{label} — {result.source or 'source'} ({(result.download_time or 0.0):.1f}s)"
+            )
+        else:
+            logger.warning(f"{label} — FAILED: {result.error or 'Unknown error'}")
+
+    logger.info(
+        "Download summary: %s/%s papers found (%s new, %s cached, %s failed)",
+        len(downloaded) + len(cached),
+        total,
+        len(downloaded),
+        len(cached),
+        len(not_found),
+    )
+    if verbose:
+        for result in downloaded + cached:
+            filename = Path(result.file_path).name if result.file_path else "unknown file"
+            logger.info(f"  Found: {result.identifier} -> {filename}")
     for result in not_found:
         error = result.error or "Unknown error"
         logger.info(f"  Not found: {result.identifier}: {error}")
@@ -308,6 +337,17 @@ def main():
     )
     parser.add_argument("--email", help="Email for Unpaywall API (saves to config file)")
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose logging")
+    parser.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="Only print warnings and errors",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-download papers even when a cached file already exists",
+    )
     parser.add_argument("--version", action="version", version=f"scihub-cli v{__version__}")
 
     args = parser.parse_intermixed_args()
@@ -315,8 +355,12 @@ def main():
     if not args.inputs and not args.identifiers:
         parser.error("at least one INPUT file or -i/--identifier argument is required")
 
-    # Set up logging
-    setup_logging(verbose=args.verbose)
+    # Set up logging.  A live batch display replaces console logging when the
+    # run is interactive: a TTY without -v/-q.  Logs then go to the file only
+    # and warnings/info are surfaced inside the display's message area.
+    batch_display: BatchDisplay | None = None
+    interactive = sys.stdout.isatty() and not args.verbose and not args.quiet
+    setup_logging(verbose=args.verbose, quiet=args.quiet, console=not interactive)
     logger = get_logger(__name__)
 
     # Handle email configuration
@@ -353,20 +397,54 @@ def main():
         fast_fail=args.fast_fail,
         download_deadline_seconds=args.download_deadline,
         academic_only=args.academic_only,
+        use_cache=settings.use_cache,
+        force=args.force,
     )
 
-    # Download papers
+    # Download papers.  When a live display is in use it forwards warnings
+    # and notable info into its message area while the batch runs.
+    batch_display: BatchDisplay | None = None
+    console_restored = False
+    if interactive:
+        batch_display = BatchDisplay(sys.stdout)
+        logging.getLogger("scihub_cli").addHandler(DisplayHandler(batch_display))
+
+    def _restore_console_logging() -> None:
+        """Re-enable console logging once the live display has finished."""
+        nonlocal console_restored
+        if batch_display is None or console_restored:
+            return
+        console_restored = True
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter(settings.LOG_FORMAT))
+        logging.getLogger().addHandler(handler)
+
     try:
         input_text = _resolve_input_text(args.inputs, args.identifiers)
-        results = client.download_from_text(input_text, args.parallel)
 
-        # Print failures if any
+        def _on_progress(progress):
+            if batch_display is not None:
+                batch_display.on_progress(
+                    progress.identifier, progress.bytes_downloaded, progress.total_bytes
+                )
+
+        def _on_task_start(identifier):
+            if batch_display is not None:
+                batch_display.register_tasks([identifier])
+
+        results = client.download_from_text(
+            input_text,
+            args.parallel,
+            progress_callback=_on_progress if batch_display is not None else None,
+            task_start_callback=_on_task_start if batch_display is not None else None,
+            result_callback=batch_display.on_result if batch_display is not None else None,
+        )
+
+        if batch_display is not None:
+            batch_display.finish()
+            _restore_console_logging()
+
         failures = [result for result in results if not result.success]
-        if failures:
-            logger.warning("The following papers failed to download:")
-            for result in failures:
-                error = result.error or "Unknown error"
-                logger.warning(f"  - {result.identifier}: {error}")
 
         strict_md = args.to_md and not args.md_warn_only
         md_failures = [
@@ -382,7 +460,7 @@ def main():
         if report_path:
             logger.warning(f"Failure report saved to: {report_path}")
 
-        _log_batch_summary(results)
+        _log_batch_summary(results, verbose=args.verbose)
 
         exit_code = 0 if len(failures) == 0 else 1
         if strict_md and md_failures:
@@ -392,6 +470,10 @@ def main():
     except Exception as e:
         logger.error(f"An error occurred: {e}")
         return 1
+    finally:
+        if batch_display is not None and batch_display.is_active():
+            batch_display.finish()
+            _restore_console_logging()
 
 
 # Backward compatibility: expose the old SciHubDownloader class interface

@@ -65,7 +65,14 @@ def _identifier_lines(text: str) -> list[str]:
 def _run_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]) -> tuple[dict, int]:
     captured: dict = {}
 
-    def fake_download(self, text, parallel=None, progress_callback=None):  # noqa: ARG002
+    def fake_download(
+        self,
+        text,
+        parallel=None,
+        progress_callback=None,
+        result_callback=None,
+        task_start_callback=None,
+    ):  # noqa: ARG002
         captured["text"] = text
         return []
 
@@ -254,7 +261,14 @@ def test_prose_argument_is_not_treated_as_an_identifier(
 def test_no_input_reports_a_usage_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     captured: dict = {}
 
-    def fake_download(self, text, parallel=None, progress_callback=None):  # noqa: ARG002
+    def fake_download(
+        self,
+        text,
+        parallel=None,
+        progress_callback=None,
+        result_callback=None,
+        task_start_callback=None,
+    ):  # noqa: ARG002
         captured["text"] = text
         return []
 

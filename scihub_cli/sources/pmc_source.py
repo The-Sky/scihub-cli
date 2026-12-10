@@ -59,14 +59,14 @@ class PMCSource(PaperSource):
             if metadata:
                 self._metadata_cache[pmc_id] = metadata
             if pdf_url:
-                logger.info(f"[PMC] Found PDF for {pmc_id}")
+                logger.debug(f"[PMC] Found PDF for {pmc_id}")
                 return pdf_url
 
         if status == 429:
             # Do not turn a rate-limit response into host rotation.  The
             # bounded retry above already honored Retry-After; callers can
             # continue through their normal source chain later.
-            logger.info("[PMC] Rate limit persisted for %s; skipping fallback probes", pmc_id)
+            logger.debug("[PMC] Rate limit persisted for %s; skipping fallback probes", pmc_id)
             return None
 
         # Fallback to predictable endpoints when HTML extraction fails.
@@ -77,7 +77,7 @@ class PMCSource(PaperSource):
                 status_getter = getattr(self.downloader, "get_last_probe_response_status", None)
                 probe_status = status_getter() if callable(status_getter) else None
                 if probe_status == 429:
-                    logger.info(
+                    logger.debug(
                         "[PMC] Rate limit persisted for %s; stopping fallback probes", pmc_id
                     )
                     return None
@@ -115,7 +115,7 @@ class PMCSource(PaperSource):
             EuropePMCHostThrottle.defer(article_url, delay)
             if attempt >= self._PAGE_RETRY_ATTEMPTS - 1:
                 return html, status
-            logger.info("[PMC] Rate limited; retrying page after %.1fs", delay)
+            logger.debug("[PMC] Rate limited; retrying page after %.1fs", delay)
             time.sleep(delay)
 
         return None, None

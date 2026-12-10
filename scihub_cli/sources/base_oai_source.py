@@ -79,9 +79,9 @@ class BASESource(PaperSource):
             logger.debug(f"[BASE] No PDF URL available for {doi}")
             return None
         if self._should_skip_pdf_url(pdf_url):
-            logger.info(f"[BASE] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
+            logger.debug(f"[BASE] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
             return None
-        logger.info(f"[BASE] Found OA paper: {doi}")
+        logger.debug(f"[BASE] Found OA paper: {doi}")
         logger.debug(f"[BASE] PDF URL: {pdf_url}")
         return pdf_url
 
@@ -96,7 +96,7 @@ class BASESource(PaperSource):
             return self._metadata_cache[doi]
 
         if self._is_restricted():
-            logger.info("[BASE] Skipping API due to restricted access cooldown")
+            logger.debug("[BASE] Skipping API due to restricted access cooldown")
             return None
 
         def _attempt_fetch():
@@ -185,7 +185,7 @@ class BASESource(PaperSource):
                     derived = self._derive_pdf_from_landing_urls(landing_candidates)
                     if derived:
                         if self._should_skip_pdf_url(derived):
-                            logger.info(
+                            logger.debug(
                                 "[BASE] Fast-fail skip derived PDF candidate: %s",
                                 derived,
                             )

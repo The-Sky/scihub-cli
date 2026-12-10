@@ -29,6 +29,8 @@ A command-line tool for batch downloading academic papers with multi-source supp
 - PDF validation (rejects HTML files)
 - Progress reporting
 - **Metadata-based Filenames**: Automatically names files as `[YYYY] - [Title].pdf` for easy organization
+- **Download Cache**: Skips papers whose PDF already exists in the output directory; bypass with
+  `--force`, silence output with `-q/--quiet`
 
 ## Recent Updates
 

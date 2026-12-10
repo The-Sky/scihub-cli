@@ -79,9 +79,9 @@ class OpenAireSource(PaperSource):
             logger.debug(f"[OpenAIRE] No PDF URL available for {doi}")
             return None
         if self._should_skip_pdf_url(pdf_url):
-            logger.info(f"[OpenAIRE] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
+            logger.debug(f"[OpenAIRE] Fast-fail skip challenge-heavy PDF URL: {pdf_url}")
             return None
-        logger.info(f"[OpenAIRE] Found OA paper: {doi}")
+        logger.debug(f"[OpenAIRE] Found OA paper: {doi}")
         logger.debug(f"[OpenAIRE] PDF URL: {pdf_url}")
         return pdf_url
 
@@ -99,7 +99,7 @@ class OpenAireSource(PaperSource):
             cooldown = (
                 self._rate_limited_until - time.monotonic() if self._rate_limited_until else 0
             )
-            logger.info(
+            logger.debug(
                 "[OpenAIRE] Skipping API due to recent rate limit (cooldown %.0fs)",
                 cooldown,
             )
@@ -181,7 +181,7 @@ class OpenAireSource(PaperSource):
                         derived = self._derive_pdf_from_landing_urls(landing_candidates)
                         if derived:
                             if self._should_skip_pdf_url(derived):
-                                logger.info(
+                                logger.debug(
                                     "[OpenAIRE] Fast-fail skip derived PDF candidate: %s",
                                     derived,
                                 )

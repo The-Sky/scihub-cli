@@ -105,12 +105,12 @@ class SourceManager:
             path_lower = parsed.path.lower()
             query_lower = (parsed.query or "").lower()
             if path_lower.endswith(".pdf") or ".pdf" in query_lower:
-                logger.info("[Router] Detected direct PDF URL input, using Direct PDF only")
+                logger.debug("[Router] Detected direct PDF URL input, using Direct PDF only")
                 return self._filter_chain(self._build_chain(["Direct PDF"]), exclude_sources)
 
         # arXiv URLs: use arXiv fast path with URL handlers as fallback.
         if is_url_input and "arXiv" in self.sources and self.sources["arXiv"].can_handle(doi):
-            logger.info(
+            logger.debug(
                 "[Router] Detected arXiv URL, using arXiv -> Direct PDF -> PMC -> HTML Landing"
             )
             return self._filter_chain(
@@ -120,7 +120,7 @@ class SourceManager:
 
         # Non-URL arXiv identifiers: OA chain is still appropriate.
         if "arXiv" in self.sources and self.sources["arXiv"].can_handle(doi):
-            logger.info("[Router] Detected arXiv identifier, using arXiv -> OA sources -> Sci-Hub")
+            logger.debug("[Router] Detected arXiv identifier, using arXiv -> OA sources -> Sci-Hub")
             return self._filter_chain(
                 self._build_chain(
                     [
@@ -143,7 +143,7 @@ class SourceManager:
         # uses DOIProcessor's trusted extraction rather than a loose regex so
         # an arbitrary URL/query containing ``PMC...`` cannot enter this path.
         if DOIProcessor.extract_pmc_id(doi):
-            logger.info("[Router] Detected PMCID, using PMC -> Europe PMC fallback chain")
+            logger.debug("[Router] Detected PMCID, using PMC -> Europe PMC fallback chain")
             return self._filter_chain(
                 self._build_chain(
                     ["PMC", "Europe PMC", "Europe PMC OA", OPENAIRE_FALLBACK, "Sci-Hub"]
@@ -156,9 +156,9 @@ class SourceManager:
             path_lower = parsed.path.lower()
             query_lower = (parsed.query or "").lower()
             if path_lower.endswith(".pdf") or ".pdf" in query_lower:
-                logger.info("[Router] Detected direct PDF URL input, using Direct PDF only")
+                logger.debug("[Router] Detected direct PDF URL input, using Direct PDF only")
                 return self._filter_chain(self._build_chain(["Direct PDF"]), exclude_sources)
-            logger.info("[Router] Detected URL input, using Direct PDF -> PMC -> HTML Landing")
+            logger.debug("[Router] Detected URL input, using Direct PDF -> PMC -> HTML Landing")
             return self._filter_chain(
                 self._build_chain(["Direct PDF", "PMC", "HTML Landing"]), exclude_sources
             )
@@ -169,15 +169,15 @@ class SourceManager:
 
         # Build source chain based on year
         if year is None:
-            logger.info(
+            logger.debug(
                 f"[Router] Year unknown for {doi}, using fast OA -> {OPENAIRE_FALLBACK} -> Sci-Hub"
             )
         elif year < self.year_threshold:
-            logger.info(
+            logger.debug(
                 f"[Router] Year {year} < {self.year_threshold}, using fast OA -> {OPENAIRE_FALLBACK} -> Sci-Hub"
             )
         else:
-            logger.info(
+            logger.debug(
                 f"[Router] Year {year} >= {self.year_threshold}, using fast OA -> {OPENAIRE_FALLBACK} -> Sci-Hub"
             )
 
@@ -193,7 +193,7 @@ class SourceManager:
             and self.sources["OSTI"].can_handle(doi)
             and not any(source.name == "OSTI" for source in chain)
         ):
-            logger.info("[Router] Detected OSTI DOI, prioritizing OSTI source")
+            logger.debug("[Router] Detected OSTI DOI, prioritizing OSTI source")
             chain = [self.sources["OSTI"], *chain]
 
         return self._filter_chain(chain, exclude_sources)
@@ -213,7 +213,7 @@ class SourceManager:
             if name in self.sources:
                 chain.append(self.sources[name])
             else:
-                logger.warning(f"[Router] Source '{name}' not available, skipping")
+                logger.debug(f"[Router] Source '{name}' not available, skipping")
         return chain
 
     @staticmethod
@@ -335,7 +335,7 @@ class SourceManager:
                 return pdf_url, metadata, source, attempts
 
         if slow_chain:
-            logger.info(
+            logger.debug(
                 f"[Router] Fast sources exhausted, trying slow sources: {[s.name for s in slow_chain]}"
             )
             pdf_url, metadata, source, slow_attempts = self._query_sources_sequential(
@@ -380,7 +380,7 @@ class SourceManager:
                     attempt["status"] = "skipped"
                     attempt["reason"] = "cannot_handle"
                 else:
-                    logger.info(f"[Router] Trying {source.name} for {doi}...")
+                    logger.debug(f"[Router] Trying {source.name} for {doi}...")
                     with self._source_trace_context(
                         source=source,
                         doi=doi,
@@ -389,7 +389,7 @@ class SourceManager:
                     ):
                         pdf_url = source.get_pdf_url(doi)
                     if pdf_url:
-                        logger.info(f"[Router] SUCCESS: Found PDF via {source.name}")
+                        logger.debug(f"[Router] SUCCESS: Found PDF via {source.name}")
 
                         if hasattr(source, "get_metadata"):
                             try:
@@ -405,7 +405,7 @@ class SourceManager:
                         attempt["pdf_url"] = pdf_url
                         attempt["metadata_found"] = bool(metadata)
                     else:
-                        logger.info(
+                        logger.debug(
                             f"[Router] {source.name} did not find PDF, trying next source..."
                         )
                         attempt["status"] = "no_result"
@@ -452,7 +452,7 @@ class SourceManager:
             Tuple of (pdf_url, metadata, source, attempts) - all can be None
         """
         source_names = [s.name for s in chain]
-        logger.info(f"[Router] Parallel query to {len(chain)} sources: {source_names}")
+        logger.debug(f"[Router] Parallel query to {len(chain)} sources: {source_names}")
 
         workers = min(self._max_workers, len(chain))
 
@@ -527,7 +527,7 @@ class SourceManager:
                     attempts_by_source[source_name] = attempt
                     if pdf_url:
                         results[source_name] = (pdf_url, metadata)
-                        logger.info(f"[Router] {source_name} found PDF (parallel)")
+                        logger.debug(f"[Router] {source_name} found PDF (parallel)")
                     else:
                         logger.debug(f"[Router] {source_name} did not find PDF (parallel)")
 
@@ -552,7 +552,9 @@ class SourceManager:
             if source.name in results:
                 pdf_url, metadata = results[source.name]
                 if pdf_url:
-                    logger.info(f"[Router] SUCCESS: Using {source.name} (parallel, best available)")
+                    logger.debug(
+                        f"[Router] SUCCESS: Using {source.name} (parallel, best available)"
+                    )
                     return pdf_url, metadata, source.name, attempts
 
         logger.warning(f"[Router] All sources failed for {doi} (parallel)")

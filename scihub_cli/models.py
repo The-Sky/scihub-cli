@@ -28,6 +28,7 @@ class DownloadResult:
     identifier: str
     normalized_identifier: str
     success: bool
+    cached: bool = False
     file_path: str | None = None
     file_size: int | None = None
     source: str | None = None

@@ -290,7 +290,7 @@ class FileDownloader:
         Returns:
             Tuple of (success: bool, error_msg: Optional[str])
         """
-        logger.info(f"Downloading to {output_path}")
+        logger.debug(f"Downloading to {output_path}")
         url = normalize_download_url(url)
         # Ensure output directory exists before attempting download
         import os
@@ -301,11 +301,11 @@ class FileDownloader:
 
         if self._should_fast_fail_non_academic_url(url):
             error_msg = "Skipped non-academic URL in fast-fail mode"
-            logger.info(f"{error_msg}: {url}")
+            logger.debug(f"{error_msg}: {url}")
             return False, error_msg
         if self._should_fast_fail_skip_challenge_pdf_url(url):
             error_msg = "Skipped challenge-heavy PDF URL in fast-fail mode"
-            logger.info(f"{error_msg}: {url}")
+            logger.debug(f"{error_msg}: {url}")
             return False, error_msg
 
         visited_urls = _visited_urls if _visited_urls is not None else set()
@@ -374,7 +374,7 @@ class FileDownloader:
                         return True, None
                     if recovery_error:
                         logger.debug(f"Fast-fail HTML recovery failed: {recovery_error}")
-                    logger.info("Fast-fail enabled: skipping bypass and HTML recovery")
+                    logger.debug("Fast-fail enabled: skipping bypass and HTML recovery")
                     logger.error(f"Permanent failure: {error_msg}")
                     return False, error_msg
 
@@ -387,7 +387,7 @@ class FileDownloader:
                         url, output_path, progress_callback
                     )
                     if success:
-                        logger.info("Successfully downloaded using cloudscraper bypass")
+                        logger.debug("Successfully downloaded using cloudscraper bypass")
                         return True, None
                     if bypass_error:
                         logger.warning(f"cloudscraper bypass also failed: {bypass_error}")
@@ -400,7 +400,7 @@ class FileDownloader:
                         url, output_path, progress_callback
                     )
                     if success:
-                        logger.info("Successfully downloaded using curl_cffi bypass")
+                        logger.debug("Successfully downloaded using curl_cffi bypass")
                         return True, None
                     if bypass_error:
                         logger.warning(f"curl_cffi bypass also failed: {bypass_error}")
@@ -490,7 +490,7 @@ class FileDownloader:
             if not normalized or normalized in visited_urls:
                 continue
             visited_urls.add(normalized)
-            logger.info(f"[Retry] Trying alternate PDF endpoint: {candidate}")
+            logger.debug(f"[Retry] Trying alternate PDF endpoint: {candidate}")
             success, _error = self.download_file(
                 candidate,
                 output_path,
@@ -500,7 +500,7 @@ class FileDownloader:
                 _visited_urls=visited_urls,
             )
             if success:
-                logger.info(f"[Retry] Alternate endpoint succeeded: {candidate}")
+                logger.debug(f"[Retry] Alternate endpoint succeeded: {candidate}")
                 return True
         return False
 
@@ -564,7 +564,7 @@ class FileDownloader:
 
         for candidate, _score in candidates:
             visited_urls.add(candidate)
-            logger.info(f"[HTML Recovery] Trying extracted candidate: {candidate}")
+            logger.debug(f"[HTML Recovery] Trying extracted candidate: {candidate}")
             success, error = self.download_file(
                 candidate,
                 output_path,
@@ -573,7 +573,7 @@ class FileDownloader:
                 _visited_urls=visited_urls,
             )
             if success:
-                logger.info(
+                logger.debug(
                     f"[HTML Recovery] Successfully downloaded via extracted candidate: {candidate}"
                 )
                 return True, None
@@ -630,7 +630,7 @@ class FileDownloader:
 
         for candidate, _score in candidates[: self._fast_fail_html_recovery_max_candidates]:
             visited_urls.add(candidate)
-            logger.info(f"[Fast-Fail HTML] Trying extracted candidate: {candidate}")
+            logger.debug(f"[Fast-Fail HTML] Trying extracted candidate: {candidate}")
             success, error = self.download_file(
                 candidate,
                 output_path,
@@ -639,7 +639,7 @@ class FileDownloader:
                 _visited_urls=visited_urls,
             )
             if success:
-                logger.info(
+                logger.debug(
                     f"[Fast-Fail HTML] Successfully downloaded via extracted candidate: {candidate}"
                 )
                 return True, None
@@ -663,13 +663,13 @@ class FileDownloader:
             return False, None
         if self._should_skip_fast_fail_bypass_for_hard_block(url, trigger_error):
             return False, "Hard access block detected; skipping lightweight bypass"
-        logger.info(f"Fast-fail lightweight bypass attempt (curl_cffi): {url}")
+        logger.debug(f"Fast-fail lightweight bypass attempt (curl_cffi): {url}")
         success, error = self._download_with_curl_cffi(url, output_path, progress_callback)
         if success:
             return True, None
         if not self._should_retry_fast_fail_lightweight_bypass(error, url=url):
             return False, error
-        logger.info(f"Fast-fail lightweight bypass retry (curl_cffi): {url}")
+        logger.debug(f"Fast-fail lightweight bypass retry (curl_cffi): {url}")
         retry_success, retry_error = self._download_with_curl_cffi(
             url, output_path, progress_callback
         )
@@ -776,7 +776,7 @@ class FileDownloader:
                 continue
             html = event.get("html")
             if isinstance(html, str) and is_akamai_access_denied_html(html):
-                logger.info("Fast-fail detected Akamai hard block; bypass skipped")
+                logger.debug("Fast-fail detected Akamai hard block; bypass skipped")
                 return True
             break
         return False
@@ -965,7 +965,7 @@ class FileDownloader:
                 if "html" in content_type.lower():
                     pow_cookies = self._ncbi_pow_retry_cookies(url, response)
                     if pow_cookies is not None:
-                        logger.info("[NCBI PoW] Retrying NCBI download with solved cookie")
+                        logger.debug("[NCBI PoW] Retrying NCBI download with solved cookie")
                         self._close_response(response)
                         response = self.session.get(
                             url,
@@ -1012,7 +1012,7 @@ class FileDownloader:
                 ):
                     deadline_state["ts"] = now + self._FAST_FAIL_DEADLINE_PROGRESS_GRACE_SECONDS
                     deadline_state["extensions"] += 1
-                    logger.info(
+                    logger.debug(
                         "[Fast-fail] Extending active download deadline by %.1fs for %s",
                         self._FAST_FAIL_DEADLINE_PROGRESS_GRACE_SECONDS,
                         url,
@@ -1197,7 +1197,9 @@ class FileDownloader:
                 elapsed = time.time() - self._last_bypass_time[domain]
                 if elapsed < self._bypass_delay:
                     wait_time = self._bypass_delay - elapsed
-                    logger.info(f"[curl_cffi] Rate limiting: waiting {wait_time:.1f}s for {domain}")
+                    logger.debug(
+                        f"[curl_cffi] Rate limiting: waiting {wait_time:.1f}s for {domain}"
+                    )
                     time.sleep(wait_time)
 
             # Use Chrome 110 impersonation - works well for most CDNs
@@ -1236,7 +1238,7 @@ class FileDownloader:
             if "html" in content_type.lower():
                 pow_cookies = self._ncbi_pow_retry_cookies(url, response)
                 if pow_cookies is not None:
-                    logger.info("[NCBI PoW] Retrying curl_cffi download with solved cookie")
+                    logger.debug("[NCBI PoW] Retrying curl_cffi download with solved cookie")
                     self._close_response(response)
                     response = session.get(
                         url,
@@ -1382,22 +1384,22 @@ class FileDownloader:
             # If we get 403, try curl_cffi bypass
             if response.status_code == 403:
                 if is_akamai_access_denied_html(response.text):
-                    logger.info(
+                    logger.debug(
                         "Detected Akamai access-denied hard block; skipping page bypass attempts"
                     )
                     return response.text, response.status_code
                 if self.fast_fail and not force_challenge_bypass:
                     if not self._should_attempt_fast_fail_page_bypass(url, response.text):
-                        logger.info("Fast-fail enabled: skipping 403 bypass for page access")
+                        logger.debug("Fast-fail enabled: skipping 403 bypass for page access")
                         return response.text, response.status_code
-                    logger.info(
+                    logger.debug(
                         "Fast-fail enabled: trying single curl_cffi page bypass for recoverable host"
                     )
                     html, status = self._get_page_with_curl_cffi(
                         url, timeout_seconds=request_timeout
                     )
                     if html:
-                        logger.info("Successfully fetched page using curl_cffi bypass")
+                        logger.debug("Successfully fetched page using curl_cffi bypass")
                         return html, status
                     logger.warning("curl_cffi bypass failed for fast-fail page access")
                     return response.text, response.status_code
@@ -1406,14 +1408,14 @@ class FileDownloader:
                     url, timeout_seconds=request_timeout
                 )
                 if html:
-                    logger.info("Successfully fetched page using cloudscraper bypass")
+                    logger.debug("Successfully fetched page using cloudscraper bypass")
                     return html, status
                 logger.warning("cloudscraper bypass also failed for page access")
 
                 logger.warning("Got 403 accessing page, attempting curl_cffi bypass...")
                 html, status = self._get_page_with_curl_cffi(url, timeout_seconds=request_timeout)
                 if html:
-                    logger.info("Successfully fetched page using curl_cffi bypass")
+                    logger.debug("Successfully fetched page using curl_cffi bypass")
                     return html, status
                 logger.warning("curl_cffi bypass also failed for page access")
 
@@ -1612,7 +1614,9 @@ class FileDownloader:
                 elapsed = time.time() - self._last_bypass_time[domain]
                 if elapsed < self._bypass_delay:
                     wait_time = self._bypass_delay - elapsed
-                    logger.info(f"[curl_cffi] Rate limiting: waiting {wait_time:.1f}s for {domain}")
+                    logger.debug(
+                        f"[curl_cffi] Rate limiting: waiting {wait_time:.1f}s for {domain}"
+                    )
                     time.sleep(wait_time)
 
             # Use Chrome 110 impersonation
