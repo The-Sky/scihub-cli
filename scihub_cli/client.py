@@ -974,6 +974,7 @@ class SciHubClient:
 
         del fast_fail
         return [
+            f"https://pmc.ncbi.nlm.nih.gov/articles/{pmc_id}/pdf/",
             f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmc_id}&blobtype=pdf",
             f"https://europepmc.org/articles/{pmc_id}?pdf=render",
         ]

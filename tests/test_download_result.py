@@ -477,6 +477,7 @@ def test_bare_pmcid_routes_through_pmc_source_and_downloads(tmp_path: Path):
 
 def test_collect_download_candidates_adds_europepmc_for_named_pmc_pdf(tmp_path: Path):
     primary_url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC7654321/pdf/entropy-25-00882.pdf"
+    ncbi_url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC7654321/pdf/"
     backend_url = "https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC7654321&blobtype=pdf"
     fallback_url = "https://europepmc.org/articles/PMC7654321?pdf=render"
     client = SciHubClient(
@@ -492,7 +493,7 @@ def test_collect_download_candidates_adds_europepmc_for_named_pmc_pdf(tmp_path: 
         metadata=None,
     )
 
-    assert candidates == [primary_url, backend_url, fallback_url]
+    assert candidates == [primary_url, ncbi_url, backend_url, fallback_url]
 
 
 def test_collect_download_candidates_normalizes_markdown_concatenated_urls(tmp_path: Path):

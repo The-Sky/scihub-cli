@@ -205,7 +205,10 @@ class EuropePMCSource(PaperSource):
 
     @staticmethod
     def _pmcid_pdf_url(pmcid: str) -> str:
-        return f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmcid}&blobtype=pdf"
+        # NCBI's bare /pdf/ endpoint 301s to the concrete article PDF; Europe
+        # PMC's ptpmcrender.fcgi proxy broke when NCBI deployed its proof-of-
+        # work gate and now serves 520/403 for every article.
+        return f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/pdf/"
 
     @classmethod
     def _should_prefer_pmc_render(cls, pdf_url: str | None) -> bool:

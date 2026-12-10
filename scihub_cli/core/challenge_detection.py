@@ -203,7 +203,7 @@ def derive_alternate_pdf_urls(url: str) -> list[str]:
                         f"https://onlinelibrary.wiley.com/doi/pdfdirect/{doi}",
                     ]
                 )
-        match = re.search(r"/doi/(10\\.[^/]+/[^/?#]+)(?:/|$)", path, re.I)
+        match = re.search(r"/doi/(10\.[^/]+/[^/?#]+)(?:/|$)", path, re.I)
         if match:
             doi = match.group(1).strip().strip("/")
             if doi and "/" in doi:
@@ -223,7 +223,7 @@ def derive_alternate_pdf_urls(url: str) -> list[str]:
             doi = match.group(1).strip().strip("/")
             if doi and doi.startswith("10.") and "/" in doi:
                 out.append(f"https://www.tandfonline.com/doi/pdf/{doi}?download=true")
-        match = re.search(r"/doi/(10\\.[^/]+/[^/?#]+)(?:/|$)", path, re.I)
+        match = re.search(r"/doi/(10\.[^/]+/[^/?#]+)(?:/|$)", path, re.I)
         if match:
             doi = match.group(1).strip().strip("/")
             if doi and "/" in doi:
@@ -243,18 +243,13 @@ def derive_alternate_pdf_urls(url: str) -> list[str]:
                 ]
             )
 
-    if "ncbi.nlm.nih.gov" in host or "pmc.ncbi.nlm.nih.gov" in host:
-        match = re.search(r"/pmc/articles/(pmc\\d+)", lowered_path)
+    if "ncbi.nlm.nih.gov" in host or "europepmc.org" in host:
+        match = re.search(r"(?:/pmc)?/articles/(pmc\d+)", lowered_path)
+        if not match:
+            match = re.search(r"accid=(pmc\d+)", parsed.query.lower() or "")
         if match:
             pmc_id = match.group(1).upper()
-            out.append(
-                f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmc_id}&blobtype=pdf"
-            )
-
-    if "europepmc.org" in host and "/articles/pmc" in lowered_path:
-        match = re.search(r"/articles/(pmc\\d+)", lowered_path)
-        if match:
-            pmc_id = match.group(1).upper()
+            out.append(f"https://pmc.ncbi.nlm.nih.gov/articles/{pmc_id}/pdf/")
             out.append(
                 f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmc_id}&blobtype=pdf"
             )

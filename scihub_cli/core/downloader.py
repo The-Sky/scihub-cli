@@ -46,6 +46,7 @@ from .challenge_detection import (
     normalize_recovery_url,
     should_fast_fail_probe_403_html,
 )
+from .ncbi_pow import is_ncbi_pow_host, try_solve_ncbi_pow
 from .pdf_link_extractor import extract_ranked_pdf_candidates
 
 logger = get_logger(__name__)
@@ -824,7 +825,21 @@ class FileDownloader:
 
             content_type = response.headers.get("Content-Type", "")
             if "html" in content_type.lower():
-                return False
+                pow_cookies = self._ncbi_pow_retry_cookies(url, response)
+                if pow_cookies is not None:
+                    logger.debug(f"[NCBI PoW] Re-probing NCBI URL with solved cookie: {url}")
+                    self._close_response(response)
+                    response = self.session.get(
+                        url,
+                        timeout=self.timeout,
+                        stream=True,
+                        headers=probe_headers,
+                        cookies=pow_cookies,
+                    )
+                    self._trace_local.last_probe_response_status = response.status_code
+                    content_type = response.headers.get("Content-Type", "")
+                if "html" in content_type.lower():
+                    return False
 
             header = b""
             for chunk in response.iter_content(chunk_size=4):
@@ -945,7 +960,21 @@ class FileDownloader:
             content_type = response.headers.get("Content-Type", "")
             if "pdf" not in content_type.lower() and "octet-stream" not in content_type.lower():
                 logger.warning(f"Response is not a PDF: {content_type}")
-                # If it's clearly HTML, reject it (permanent)
+                # If it's clearly HTML, reject it (permanent) -- unless NCBI
+                # gated the PDF behind a one-shot proof-of-work cookie.
+                if "html" in content_type.lower():
+                    pow_cookies = self._ncbi_pow_retry_cookies(url, response)
+                    if pow_cookies is not None:
+                        logger.info("[NCBI PoW] Retrying NCBI download with solved cookie")
+                        self._close_response(response)
+                        response = self.session.get(
+                            url,
+                            timeout=self._effective_timeout(deadline_ts),
+                            stream=True,
+                            cookies=pow_cookies,
+                            **({"headers": {"Referer": referer}} if referer else {}),
+                        )
+                        content_type = response.headers.get("Content-Type", "")
                 if "html" in content_type.lower():
                     self._emit_html_snapshot(
                         url=url,
@@ -1205,14 +1234,28 @@ class FileDownloader:
             # Check content type
             content_type = response.headers.get("Content-Type", "")
             if "html" in content_type.lower():
-                self._emit_html_snapshot(
-                    url=url,
-                    status_code=response.status_code,
-                    html=response.text,
-                    fetcher="curl_cffi",
-                    error=f"Server returned HTML (Content-Type: {content_type})",
-                )
-                return False, f"Server returned HTML (Content-Type: {content_type})"
+                pow_cookies = self._ncbi_pow_retry_cookies(url, response)
+                if pow_cookies is not None:
+                    logger.info("[NCBI PoW] Retrying curl_cffi download with solved cookie")
+                    self._close_response(response)
+                    response = session.get(
+                        url,
+                        cookies=pow_cookies,
+                        impersonate="chrome110",
+                        timeout=self.timeout,
+                        headers={"Referer": referer},
+                        stream=True,
+                    )
+                    content_type = response.headers.get("Content-Type", "")
+                if "html" in content_type.lower():
+                    self._emit_html_snapshot(
+                        url=url,
+                        status_code=response.status_code,
+                        html=response.text,
+                        fetcher="curl_cffi",
+                        error=f"Server returned HTML (Content-Type: {content_type})",
+                    )
+                    return False, f"Server returned HTML (Content-Type: {content_type})"
 
             total_bytes = self._content_length(response)
             self._check_declared_size(total_bytes)
@@ -1264,6 +1307,24 @@ class FileDownloader:
         close = getattr(response, "close", None)
         if callable(close):
             close()
+
+    def _ncbi_pow_retry_cookies(self, request_url: str, response: Any) -> dict[str, str] | None:
+        """
+        If an HTML response is an NCBI proof-of-work interstitial, solve the
+        challenge and return a one-shot retry cookie dict, else ``None``.
+        """
+        final_url = str(getattr(response, "url", "") or request_url)
+        if not is_ncbi_pow_host(final_url):
+            return None
+        body = getattr(response, "text", None)
+        if not isinstance(body, str):
+            return None
+        solved = try_solve_ncbi_pow(body)
+        if solved is None:
+            return None
+        cookie_name, cookie_value = solved
+        logger.debug(f"[NCBI PoW] Solved challenge for {final_url}")
+        return {cookie_name: cookie_value}
 
     @staticmethod
     def _content_length(response: Any) -> int | None:
