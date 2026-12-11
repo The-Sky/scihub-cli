@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 
 from scihub_cli.core.source_manager import SourceManager
@@ -192,3 +193,69 @@ def test_parallel_query_retains_lower_priority_url_candidates():
         "Unpaywall",
     }
     assert secondary.calls == 1
+
+
+def test_fast_parallel_miss_defers_to_slow_sources_without_failing_warning(caplog):
+    sources = [
+        _StubSource("OpenAlex"),
+        _StubSource("Unpaywall"),
+        _BlockingURLSource("Sci-Hub", "https://bban.top/download/example.pdf"),
+    ]
+    manager = SourceManager(
+        sources=sources,  # type: ignore[list-item]
+        enable_year_routing=False,
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        pdf_url, _metadata, source, _attempts = manager.get_pdf_url_with_metadata_and_trace(
+            "10.1234/example"
+        )
+
+    assert pdf_url == "https://bban.top/download/example.pdf"
+    assert source == "Sci-Hub"
+    assert not [record for record in caplog.records if "All sources failed" in record.getMessage()]
+    assert any("deferring to slow sources" in record.getMessage() for record in caplog.records)
+
+
+def test_fast_sequential_miss_defers_to_slow_sources_without_failing_warning(caplog):
+    sources = [
+        _StubSource("OpenAlex"),
+        _BlockingURLSource("Sci-Hub", "https://bban.top/download/example.pdf"),
+    ]
+    manager = SourceManager(
+        sources=sources,  # type: ignore[list-item]
+        enable_year_routing=False,
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        pdf_url, _metadata, source, _attempts = manager.get_pdf_url_with_metadata_and_trace(
+            "10.1234/example"
+        )
+
+    assert pdf_url == "https://bban.top/download/example.pdf"
+    assert source == "Sci-Hub"
+    assert not [record for record in caplog.records if "All sources failed" in record.getMessage()]
+
+
+def test_empty_fast_phase_without_slow_fallback_still_warns(caplog):
+    sources = [
+        _StubSource("OpenAlex"),
+        _StubSource("Unpaywall"),
+    ]
+    manager = SourceManager(
+        sources=sources,  # type: ignore[list-item]
+        enable_year_routing=False,
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        pdf_url, _metadata, source, _attempts = manager.get_pdf_url_with_metadata_and_trace(
+            "10.1234/example"
+        )
+
+    assert pdf_url is None
+    assert source is None
+    assert any(
+        record.levelno == logging.WARNING
+        and "All sources failed for 10.1234/example (parallel)" in record.getMessage()
+        for record in caplog.records
+    )

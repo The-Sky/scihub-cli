@@ -321,6 +321,7 @@ class SourceManager:
                     doi,
                     fast_chain,
                     phase="fast_parallel",
+                    followed_by_slow_fallback=bool(slow_chain),
                     html_snapshot_callback=html_snapshot_callback,
                 )
             else:
@@ -328,6 +329,7 @@ class SourceManager:
                     doi,
                     fast_chain,
                     phase="fast_sequential",
+                    followed_by_slow_fallback=bool(slow_chain),
                     html_snapshot_callback=html_snapshot_callback,
                 )
             attempts.extend(fast_attempts)
@@ -355,9 +357,15 @@ class SourceManager:
         chain: list[PaperSource],
         *,
         phase: str,
+        followed_by_slow_fallback: bool = False,
         html_snapshot_callback: HtmlSnapshotCallback | None = None,
     ) -> tuple[str | None, dict | None, str | None, list[SourceAttempt]]:
-        """Query sources sequentially (fallback mode)."""
+        """Query sources sequentially (fallback mode).
+
+        ``followed_by_slow_fallback`` marks a non-terminal phase: an empty
+        result is normal routing traffic toward the slow sources instead of
+        a failure worth warning about.
+        """
         attempts: list[SourceAttempt] = []
 
         for priority, source in enumerate(chain, start=1):
@@ -419,7 +427,12 @@ class SourceManager:
             if pdf_url:
                 return pdf_url, metadata, source.name, attempts
 
-        logger.warning(f"[Router] All sources failed for {doi}")
+        if followed_by_slow_fallback:
+            logger.debug(
+                f"[Router] Fast sources found nothing for {doi}; deferring to slow sources"
+            )
+        else:
+            logger.warning(f"[Router] All sources failed for {doi}")
         return None, None, None, attempts
 
     def _query_sources_parallel(
@@ -428,10 +441,15 @@ class SourceManager:
         chain: list[PaperSource],
         *,
         phase: str,
+        followed_by_slow_fallback: bool = False,
         html_snapshot_callback: HtmlSnapshotCallback | None = None,
     ) -> tuple[str | None, dict | None, str | None, list[SourceAttempt]]:
         """
         Query multiple sources in parallel, returning the best successful result.
+
+        ``followed_by_slow_fallback`` marks a non-terminal phase: slow sources
+        are still queried after this phase, so an empty result is normal
+        routing toward them instead of a failure worth warning about.
 
         Strategy:
         - All sources query concurrently
@@ -557,7 +575,12 @@ class SourceManager:
                     )
                     return pdf_url, metadata, source.name, attempts
 
-        logger.warning(f"[Router] All sources failed for {doi} (parallel)")
+        if followed_by_slow_fallback:
+            logger.debug(
+                f"[Router] Fast sources found nothing for {doi}; deferring to slow sources"
+            )
+        else:
+            logger.warning(f"[Router] All sources failed for {doi} (parallel)")
         return None, None, None, attempts
 
     @contextlib.contextmanager
