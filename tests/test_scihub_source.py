@@ -1,3 +1,5 @@
+import types
+
 import pytest
 
 from scihub_cli.core.challenge_detection import is_scihub_altcha_challenge_html
@@ -344,7 +346,7 @@ def test_scihub_source_retries_altcha_challenge_interstitial():
     assert all(call == f"{mirrors[0]}/{formatted}" for call in downloader.calls)
 
 
-def test_scihub_source_fast_fail_limits_challenge_retries():
+def test_scihub_source_fast_fail_limits_challenge_retries(monkeypatch):
     mirrors = ["https://m1.test"]
     doi = "10.1234/abcd"
     formatted = DOIProcessor.format_doi_for_url(doi)
@@ -365,9 +367,97 @@ def test_scihub_source_fast_fail_limits_challenge_retries():
         doi_processor=DOIProcessor(),
         downloader=downloader,
     )
+    monkeypatch.setattr(
+        "scihub_cli.sources.scihub_source.fetch_page_via_flaresolverr", lambda url: (None, {})
+    )
 
     assert source.get_pdf_url(doi) is None
     assert downloader.calls == [f"{mirrors[0]}/{formatted}"] * total_calls
+
+
+def _resolved_page_html():
+    return '<html><body><iframe id="pdf" src="/downloads/10.1234/abcd.pdf"></iframe></body></html>'
+
+
+def _sequence_source(downloader_responses, mirrors):
+    responses = iter(downloader_responses)
+
+    class _SequenceDownloader(_StubDownloader):
+        def get_page_content(self, url, **kwargs):  # noqa: ARG002
+            self.calls.append(url)
+            self.call_kwargs.append(kwargs)
+            return next(responses)
+
+    downloader = _SequenceDownloader({}, fast_fail=True)
+    downloader.session = types.SimpleNamespace(cookies=_RecordingCookieJar())
+    source = SciHubSource(
+        mirror_manager=_StubMirrorManager(mirrors),
+        parser=ContentParser(),
+        doi_processor=DOIProcessor(),
+        downloader=downloader,
+    )
+    return source, downloader
+
+
+class _RecordingCookieJar:
+    def __init__(self):
+        self.updates = []
+
+    def update(self, mapping):
+        self.updates.append(dict(mapping))
+
+
+def test_scihub_source_flaresolverr_backstop_resolves_challenge(monkeypatch):
+    mirrors = ["https://m1.test"]
+    doi = "10.1234/abcd"
+    challenge = _challenge_html()
+    source, downloader = _sequence_source([(challenge, 200)] * 3, mirrors)
+    calls = []
+
+    def _fake_fetch(url):
+        calls.append(url)
+        return _resolved_page_html(), {"session": "verified", "refresh": "abc"}
+
+    monkeypatch.setattr("scihub_cli.sources.scihub_source.fetch_page_via_flaresolverr", _fake_fetch)
+
+    assert source.get_pdf_url(doi) == "https://m1.test/downloads/10.1234/abcd.pdf?download=true"
+    assert calls == ["https://m1.test/10.1234/abcd"]
+    jar = downloader.session.cookies
+    assert jar.updates == [{"session": "verified", "refresh": "abc"}]
+
+
+def test_scihub_source_flaresolverr_backstop_prefer_set_cookies(monkeypatch):
+    mirrors = ["https://m1.test"]
+    doi = "10.1234/abcd"
+    challenge = _challenge_html()
+    source, downloader = _sequence_source([(challenge, 200)] * 3, mirrors)
+    adopted = []
+
+    def _set_cookies(cookies):
+        adopted.append(dict(cookies))
+
+    downloader.session = types.SimpleNamespace(set_cookies=_set_cookies)
+    monkeypatch.setattr(
+        "scihub_cli.sources.scihub_source.fetch_page_via_flaresolverr",
+        lambda url: (_resolved_page_html(), {"PHPSESSID": "x"}),
+    )
+
+    assert source.get_pdf_url(doi) is not None
+    assert adopted == [{"PHPSESSID": "x"}]
+
+
+def test_scihub_source_flaresolverr_backstop_gives_up(monkeypatch):
+    mirrors = ["https://m1.test"]
+    doi = "10.1234/abcd"
+    challenge = _challenge_html()
+    source, downloader = _sequence_source([(challenge, 200)] * 3, mirrors)
+    monkeypatch.setattr(
+        "scihub_cli.sources.scihub_source.fetch_page_via_flaresolverr",
+        lambda url: (challenge, {}),
+    )
+
+    assert source.get_pdf_url(doi) is None
+    assert downloader.session.cookies.updates == []
 
 
 @pytest.mark.parametrize("fast_fail", [False, True])

@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from ..core.challenge_detection import is_scihub_altcha_challenge_html
 from ..core.doi_processor import DOIProcessor
 from ..core.downloader import FileDownloader
+from ..core.flaresolverr import fetch_page_via_flaresolverr
 from ..core.mirror_manager import MirrorManager
 from ..core.parser import ContentParser
 from ..utils.logging import get_logger
@@ -312,7 +313,49 @@ class SciHubSource(PaperSource):
                 logger.debug(f"[Sci-Hub] Challenge interstitial resolved after {index + 1} retries")
                 return download_url
             logger.debug(f"[Sci-Hub] Retry page yielded no extractable URL via {mirror}")
+        return self._fetch_challenge_page_via_flaresolverr(url, mirror, referer_url)
+
+    def _fetch_challenge_page_via_flaresolverr(
+        self, url: str, mirror: str, referer_url: str
+    ) -> str | None:
+        """Last resort for a stubborn challenge: a real browser via FlareSolverr.
+
+        The in-process solve and plain re-fetches have both failed, so the URL
+        is handed to a locally running FlareSolverr instance (disabled when
+        ``SCIHUB_FLARESOLVERR_URL`` is empty or the service is unreachable).
+        """
+        html, cookies = fetch_page_via_flaresolverr(url)
+        if not html:
+            logger.debug("[FlareSolverr] Browser fetch returned no page for the challenge")
+            return None
+        self._adopt_browser_cookies(cookies)
+        if is_scihub_altcha_challenge_html(html):
+            logger.debug("[FlareSolverr] Challenge persisted through the browser fetch")
+            return None
+        download_url = self._extract_download_url_guarded(html, mirror, referer_url)
+        if download_url:
+            logger.debug("[FlareSolverr] Browser fetch resolved the challenge")
+            return download_url
+        logger.debug("[FlareSolverr] Browser fetch yielded no extractable download URL")
         return None
+
+    def _adopt_browser_cookies(self, cookies: dict[str, str]) -> None:
+        """Copy browser-verified cookies into the downloader session.
+
+        The next fetch on that session is the PDF download, and without the
+        verifying cookies it would hit the interstitial again.  ``BasicSession``
+        exposes ``set_cookies``; raw requests sessions carry a cookie jar.
+        """
+        if not cookies:
+            return
+        session = self.downloader.session
+        setter = getattr(session, "set_cookies", None)
+        if callable(setter):
+            setter(cookies)
+            return
+        jar = getattr(session, "cookies", None)
+        if jar is not None:
+            jar.update(cookies)
 
     def _extract_download_url_guarded(
         self, html_content: str | None, mirror: str, referer_url: str

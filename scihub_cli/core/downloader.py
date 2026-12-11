@@ -35,6 +35,7 @@ from ..utils.retry import (
     parse_retry_after,
     retry_with_classification,
 )
+from .altcha_solver import try_solve_scihub_altcha
 from .challenge_detection import (
     derive_alternate_pdf_urls,
     derive_landing_prefetch_url,
@@ -42,6 +43,7 @@ from .challenge_detection import (
     is_auth_or_paywall_html,
     is_challenge_html,
     is_hard_challenge_block_html,
+    is_scihub_altcha_challenge_html,
     is_scihub_host,
     looks_like_pdf_download_path,
     normalize_download_url,
@@ -1285,6 +1287,41 @@ class FileDownloader:
         logger.debug(f"[NCBI PoW] Solved challenge for {final_url}")
         return {cookie_name: cookie_value}
 
+    def _retry_after_scihub_altcha_challenge(
+        self,
+        url: str,
+        html: str | None,
+        status_code: int | None,
+        request_timeout: float,
+    ) -> tuple[str | None, int | None]:
+        """
+        Solve Sci-Hub's altcha "are you are robot?" interstitial when a fetched
+        page carried it, then re-fetch the real page with the now-verified
+        session.  Anything that is not the interstitial passes through.
+        """
+        if status_code != 200 or not html or not is_scihub_altcha_challenge_html(html):
+            return html, status_code
+        solved = try_solve_scihub_altcha(self.session, url, html, timeout_seconds=request_timeout)
+        if not solved:
+            logger.warning("Sci-Hub altcha solve did not verify; keeping the interstitial")
+            return html, status_code
+        logger.debug("Solved Sci-Hub altcha interstitial; re-fetching the real page")
+        try:
+            response = self.session.get(url, timeout=request_timeout)
+        except Exception as e:
+            logger.warning(f"Altcha re-fetch failed for {url}: {e}")
+            return html, status_code
+        self._emit_html_snapshot(
+            url=url,
+            status_code=response.status_code,
+            html=response.text,
+            fetcher="altcha-refetch",
+        )
+        refetched = response.text or ""
+        if response.status_code == 200 and not is_scihub_altcha_challenge_html(refetched):
+            return refetched, response.status_code
+        return html, status_code
+
     @staticmethod
     def _content_length(response: Any) -> int | None:
         """Parse a non-negative Content-Length header if one was supplied."""
@@ -1357,7 +1394,9 @@ class FileDownloader:
                     )
                     if html:
                         logger.debug("Successfully fetched page using curl_cffi bypass")
-                        return html, status
+                        return self._retry_after_scihub_altcha_challenge(
+                            url, html, status, request_timeout
+                        )
                     logger.warning("curl_cffi bypass failed for fast-fail page access")
                     return response.text, response.status_code
                 logger.warning("Got 403 accessing page, attempting cloudscraper bypass...")
@@ -1366,17 +1405,23 @@ class FileDownloader:
                 )
                 if html:
                     logger.debug("Successfully fetched page using cloudscraper bypass")
-                    return html, status
+                    return self._retry_after_scihub_altcha_challenge(
+                        url, html, status, request_timeout
+                    )
                 logger.warning("cloudscraper bypass also failed for page access")
 
                 logger.warning("Got 403 accessing page, attempting curl_cffi bypass...")
                 html, status = self._get_page_with_curl_cffi(url, timeout_seconds=request_timeout)
                 if html:
                     logger.debug("Successfully fetched page using curl_cffi bypass")
-                    return html, status
+                    return self._retry_after_scihub_altcha_challenge(
+                        url, html, status, request_timeout
+                    )
                 logger.warning("curl_cffi bypass also failed for page access")
 
-            return response.text, response.status_code
+            return self._retry_after_scihub_altcha_challenge(
+                url, response.text, response.status_code, request_timeout
+            )
         except Exception as e:
             logger.error(f"Error fetching page content: {e}")
             self._emit_html_snapshot(

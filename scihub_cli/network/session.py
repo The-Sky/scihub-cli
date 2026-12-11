@@ -33,6 +33,15 @@ class BasicSession:
             self._local.session = session
         return session
 
+    def set_cookies(self, cookies: dict[str, str]) -> None:
+        """Merge cookies into this thread's underlying requests session.
+
+        Lets callers seed verification cookies from a solved challenge (e.g.
+        a FlareSolverr browser solve) so the next request carries them.
+        """
+        if cookies:
+            self._get_session().cookies.update(cookies)
+
     def _get_user_agent_for_url(self, url: str) -> str:
         """Get appropriate User-Agent based on domain."""
         domain = urlparse(url).netloc.lower()
@@ -53,6 +62,16 @@ class BasicSession:
         # Default: use browser User-Agent for other sites
         return self.default_user_agent
 
+    def _decorate_request(self, url: str, kwargs: dict) -> None:
+        parsed = urlparse(url)
+        headers = kwargs.get("headers")
+        if headers is None:
+            headers = {}
+            kwargs["headers"] = headers
+        headers.setdefault("Referer", f"{parsed.scheme}://{parsed.netloc}/")
+        if "sci-hub." in parsed.netloc.lower():
+            headers.setdefault("Cookie", "scihub_verified=1")
+
     def get(self, url: str, **kwargs) -> requests.Response:
         """Simple GET request with domain-specific User-Agent."""
         kwargs.setdefault("timeout", self.timeout)
@@ -67,13 +86,18 @@ class BasicSession:
             # Avoid flaky proxy paths for Europe PMC endpoints.
             kwargs.setdefault("proxies", {"http": None, "https": None})
 
-        headers = kwargs.get("headers")
-        if headers is None:
-            headers = {}
-            kwargs["headers"] = headers
-        headers.setdefault("Referer", f"{parsed.scheme}://{parsed.netloc}/")
-
-        if "sci-hub." in domain:
-            headers.setdefault("Cookie", "scihub_verified=1")
-
+        self._decorate_request(url, kwargs)
         return session.get(url, **kwargs)
+
+    def post(self, url: str, **kwargs) -> requests.Response:
+        """Simple POST request with domain-specific User-Agent.
+
+        Used e.g. by the altcha solver, which must submit the challenge
+        payload through the same session that received the interstitial.
+        """
+        kwargs.setdefault("timeout", self.timeout)
+
+        session = self._get_session()
+        session.headers.update({"User-Agent": self._get_user_agent_for_url(url)})
+        self._decorate_request(url, kwargs)
+        return session.post(url, **kwargs)

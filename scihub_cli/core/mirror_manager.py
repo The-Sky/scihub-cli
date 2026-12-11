@@ -11,6 +11,7 @@ import requests
 
 from ..config.mirrors import MirrorConfig
 from ..config.settings import settings
+from ..core.altcha_solver import try_solve_scihub_altcha
 from ..core.challenge_detection import is_scihub_altcha_challenge_html
 from ..core.doi_processor import DOIProcessor
 from ..core.parser import ContentParser
@@ -260,7 +261,8 @@ class MirrorManager:
 
         Returns ``True`` when healthy, ``False`` when the probe failed, or
         ``None`` when the page is the altcha interstitial and should be
-        retried.
+        retried.  A probe that lands on the interstitial is first solved
+        in-process; only a failed solve defers to the retry coin flip.
         """
         try:
             response = requests.get(
@@ -284,10 +286,58 @@ class MirrorManager:
         if not page or len(page) > MIRROR_HEALTHCHECK_MAX_PAGE_BYTES:
             logger.debug(f"FAIL: {mirror} article health page was empty or too large")
             return False
+
+        html = page.decode("utf-8", errors="replace")
+        if is_scihub_altcha_challenge_html(html):
+            solved = self._solve_healthcheck_interstitial(mirror, article_url, html)
+            if solved is None:
+                return None
+            return self._looks_healthy(mirror, solved)
+        return self._looks_healthy(mirror, page)
+
+    def _solve_healthcheck_interstitial(
+        self, mirror: str, article_url: str, html: str
+    ) -> bytes | None:
+        """Solve the probe's altcha interstitial and re-fetch the article.
+
+        Returns the refetched article bytes, or ``None`` when the solve did
+        not verify, letting the caller retry the coin flip.
+        """
+        session = requests.Session()
+        session.headers.update(self._headers)
+        session.trust_env = False
+        try:
+            verified = try_solve_scihub_altcha(
+                session, article_url, html, timeout_seconds=MIRROR_TEST_TIMEOUT
+            )
+            if not verified:
+                logger.debug(f"ALTCHA: {mirror} health probe solve did not verify")
+                return None
+            response = session.get(
+                article_url,
+                timeout=MIRROR_TEST_TIMEOUT,
+                proxies={"http": None, "https": None},
+            )
+        except requests.RequestException as e:
+            logger.debug(f"ALTCHA: {mirror} health probe interstitial solve failed: {e}")
+            return None
+        finally:
+            session.close()
+        if response.status_code != 200:
+            logger.debug(f"ALTCHA: {mirror} refetch after solve returned {response.status_code}")
+            return None
+        page = self._response_bytes(response)
+        if not page or len(page) > MIRROR_HEALTHCHECK_MAX_PAGE_BYTES:
+            logger.debug(f"ALTCHA: {mirror} refetched page was empty or too large")
+            return None
+        logger.debug(f"ALTCHA: {mirror} solved the health probe interstitial")
+        return page
+
+    def _looks_healthy(self, mirror: str, page: bytes) -> bool:
+        """Judge one health-check body as a verified article response."""
         if page[:4] == b"%PDF":
             logger.debug(f"HEALTHY: {mirror} returned the probe article as a PDF")
             return True
-
         html = page.decode("utf-8", errors="replace")
         if ContentParser._looks_like_scihub_block_page(html):
             logger.warning(f"BLOCKED: {mirror} returned a block page for {self.probe_doi}")
@@ -296,8 +346,6 @@ class MirrorManager:
         if candidate and self._looks_like_pdf_candidate(candidate):
             logger.debug(f"HEALTHY: {mirror} exposed a PDF link for {self.probe_doi}")
             return True
-        if is_scihub_altcha_challenge_html(html):
-            return None
         logger.debug(f"FAIL: {mirror} exposed no PDF link for {self.probe_doi}")
         return False
 

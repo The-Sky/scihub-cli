@@ -1,3 +1,9 @@
+import hashlib
+import json
+import types
+
+import requests
+
 from scihub_cli.config.mirrors import MirrorConfig
 from scihub_cli.core.mirror_manager import (
     MIRROR_HEALTHCHECK_CHALLENGE_EXTRA_ATTEMPTS,
@@ -151,6 +157,112 @@ def test_mirror_health_check_fails_when_interstitial_persists(monkeypatch):
 
     assert manager._test_mirror(mirror) is False
     assert len(calls) == 1 + MIRROR_HEALTHCHECK_CHALLENGE_EXTRA_ATTEMPTS
+
+
+_INTERSTITIAL_HTML = (
+    "<html><head><title>Sci-Hub: are you are robot?</title></head><body>"
+    '<altcha-widget challengeurl="/captcha/challenge/7"></altcha-widget>'
+    '<script>fetch("/captcha/solution/7", { method: "POST" });</script>'
+    "</body></html>"
+)
+
+
+def test_mirror_health_check_solves_interstitial_in_process(monkeypatch):
+    mirror = "https://mirror.example"
+    manager = MirrorManager(mirrors=[mirror], timeout=1)
+    calls = []
+
+    def fake_get(url, **kwargs):  # noqa: ARG001
+        calls.append(url)
+        return _MirrorResponse(text=_CHALLENGE_HTML)
+
+    monkeypatch.setattr("scihub_cli.core.mirror_manager.requests.get", fake_get)
+    monkeypatch.setattr(
+        manager,
+        "_solve_healthcheck_interstitial",
+        lambda m, article_url, html: _ARTICLE_HTML.encode(),
+    )
+
+    assert manager._test_mirror(mirror) is True
+    assert calls == [f"{mirror}/{manager.probe_doi}"]
+
+
+def test_mirror_health_check_defers_when_solve_fails(monkeypatch):
+    mirror = "https://mirror.example"
+    manager = MirrorManager(mirrors=[mirror], timeout=1)
+    calls = []
+
+    def fake_get(url, **kwargs):  # noqa: ARG001
+        calls.append(url)
+        return _MirrorResponse(text=_CHALLENGE_HTML)
+
+    monkeypatch.setattr("scihub_cli.core.mirror_manager.requests.get", fake_get)
+    monkeypatch.setattr(
+        manager, "_solve_healthcheck_interstitial", lambda m, article_url, html: None
+    )
+    monkeypatch.setattr("scihub_cli.core.mirror_manager.time.sleep", lambda *_: None)
+
+    assert manager._test_mirror(mirror) is False
+    assert len(calls) == 1 + MIRROR_HEALTHCHECK_CHALLENGE_EXTRA_ATTEMPTS
+
+
+def test_solve_healthcheck_interstitial_refetches_after_solve(monkeypatch):
+    mirror = "https://mirror.example"
+    manager = MirrorManager(mirrors=[mirror], timeout=1)
+    salt = "cafe"
+    digest = hashlib.sha256(f"{salt}3".encode()).hexdigest()
+    params = {
+        "algorithm": "SHA-256",
+        "challenge": digest,
+        "maxNumber": 10,
+        "salt": salt,
+        "signature": "c2ln",
+    }
+    article_html = (
+        '<html><head><iframe id="pdf" src="/downloads/323533a0.pdf"></iframe></head></html>'
+    )
+    session_calls = []
+
+    class _JsonResponse(_MirrorResponse):
+        def __init__(self, payload):
+            super().__init__(text=json.dumps(payload))
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeSession:
+        headers = {}
+        trust_env = True
+
+        def get(self, url, **kwargs):  # noqa: ARG002
+            session_calls.append(("get", url))
+            if "/captcha/challenge/" in url:
+                return _JsonResponse(params)
+            return _MirrorResponse(text=article_html)
+
+        def post(self, url, **kwargs):  # noqa: ARG002
+            session_calls.append(("post", url))
+            return _JsonResponse({"success": True})
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(
+        "scihub_cli.core.mirror_manager.requests",
+        types.SimpleNamespace(Session=_FakeSession, RequestException=requests.RequestException),
+    )
+
+    page = manager._solve_healthcheck_interstitial(
+        mirror, f"{mirror}/{manager.probe_doi}", _INTERSTITIAL_HTML
+    )
+
+    assert page == article_html.encode()
+    assert session_calls == [
+        ("get", f"{mirror}/captcha/challenge/7"),
+        ("post", f"{mirror}/captcha/solution/7"),
+        ("get", f"{mirror}/{manager.probe_doi}"),
+    ]
 
 
 def test_mirror_health_check_accepts_widget_on_full_article_page(monkeypatch):
