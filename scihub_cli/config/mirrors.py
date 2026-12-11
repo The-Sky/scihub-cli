@@ -25,8 +25,8 @@ class MirrorConfig:
     #
     # Order records intent rather than preference: MirrorManager health-checks
     # every easy candidate in parallel and takes whichever answers first.  On
-    # 2026-12-08 sci-hub.mk returned 200 with a PDF link, while sci-hub.ren and
-    # sci-hub.ee both returned the 403 block page, so mk leads the list.
+    # 2026-12-11 sci-hub.st returned 200 with a resolvable PDF link, while
+    # sci-hub.mk/.ren/.ee all returned the 403 block page, so st leads the list.
     #
     # MirrorManager still validates every candidate against an article-specific
     # URL before using one, so a stale entry costs a single probe inside the
@@ -34,6 +34,7 @@ class MirrorConfig:
     # rotate; --mirror overrides it for a single invocation.
     MIRROR_TIERS = {
         MirrorTier.EASY: [
+            "https://sci-hub.st",
             "https://sci-hub.mk",
             "https://sci-hub.ren",
             "https://sci-hub.ee",

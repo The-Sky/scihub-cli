@@ -17,6 +17,7 @@ class _FakeResponse:
         status_code: int,
         content: bytes = b"",
         content_type: str = "application/pdf",
+        text: str | None = None,
     ):
         self.status_code = status_code
         self.headers = {
@@ -24,6 +25,7 @@ class _FakeResponse:
             "Content-Length": str(len(content)),
         }
         self._content = content
+        self.text = text if text is not None else content.decode("utf-8", errors="replace")
 
     def iter_content(self, chunk_size: int = 8192):
         for i in range(0, len(self._content), chunk_size):
@@ -99,3 +101,85 @@ def test_download_rejects_chunked_file_larger_than_limit(tmp_path):
     assert not success
     assert error == "Download exceeds maximum file size (16 bytes)"
     assert not output.exists()
+
+
+_CHALLENGE_HTML = (
+    "<html><head><title>Sci-Hub: are you are robot?</title></head>"
+    "<body><altcha-widget></altcha-widget></body></html>"
+)
+
+_SCIHUB_PDF_URL = "https://sci-hub.st/storage/2024/7422/rumelhart1986.pdf?download=true"
+
+
+def test_scihub_download_retries_challenge_html_in_fast_fail(tmp_path):
+    pdf_bytes = _make_fake_pdf_bytes()
+    session = _SequencedSession(
+        [
+            _FakeResponse(
+                status_code=200,
+                content=_CHALLENGE_HTML.encode(),
+                content_type="text/html; charset=utf-8",
+            ),
+            _FakeResponse(status_code=200, content=pdf_bytes, content_type="application/pdf"),
+        ]
+    )
+    downloader = FileDownloader(session=session, timeout=5, fast_fail=True)  # type: ignore[arg-type]
+
+    output = tmp_path / "challenge.pdf"
+    success, error = downloader.download_file(_SCIHUB_PDF_URL, str(output))
+
+    assert success, error
+    assert session.calls == 2
+    assert output.read_bytes()[:4] == b"%PDF"
+
+
+def test_scihub_download_retries_server_error_in_fast_fail(tmp_path):
+    pdf_bytes = _make_fake_pdf_bytes()
+    session = _SequencedSession(
+        [
+            _FakeResponse(status_code=525, content=b"", content_type="text/html"),
+            _FakeResponse(status_code=200, content=pdf_bytes, content_type="application/pdf"),
+        ]
+    )
+    downloader = FileDownloader(session=session, timeout=5, fast_fail=True)  # type: ignore[arg-type]
+
+    output = tmp_path / "server-error.pdf"
+    success, error = downloader.download_file(_SCIHUB_PDF_URL, str(output))
+
+    assert success, error
+    assert session.calls == 2
+    assert output.read_bytes()[:4] == b"%PDF"
+
+
+def test_scihub_challenge_download_retry_is_bounded(tmp_path):
+    session = _SequencedSession(
+        [
+            _FakeResponse(
+                status_code=200,
+                content=_CHALLENGE_HTML.encode(),
+                content_type="text/html; charset=utf-8",
+            )
+        ]
+    )
+    downloader = FileDownloader(session=session, timeout=5, fast_fail=True)  # type: ignore[arg-type]
+
+    output = tmp_path / "bounded.pdf"
+    success, error = downloader.download_file(_SCIHUB_PDF_URL, str(output))
+
+    assert not success
+    assert "Server returned HTML instead of PDF" in (error or "")
+    assert session.calls == FileDownloader._SCIHUB_TRANSIENT_DOWNLOAD_EXTRA_ATTEMPTS + 1
+
+
+def test_non_scihub_server_error_is_not_retried_in_fast_fail(tmp_path):
+    session = _SequencedSession(
+        [_FakeResponse(status_code=525, content=b"", content_type="text/html")]
+    )
+    downloader = FileDownloader(session=session, timeout=5, fast_fail=True)  # type: ignore[arg-type]
+
+    output = tmp_path / "plain.pdf"
+    success, error = downloader.download_file("https://example.org/paper.pdf", str(output))
+
+    assert not success
+    assert "HTTP 525" in (error or "")
+    assert session.calls == 1

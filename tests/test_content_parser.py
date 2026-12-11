@@ -36,6 +36,17 @@ def test_content_parser_ranked_fallback_extracts_pdf_from_json_script():
     assert url == "https://sci.bban.top/pdf/10.1080/14606925.2016.1130956.pdf?download=true"
 
 
+def test_content_parser_extracts_citation_pdf_url_meta():
+    html = """
+    <html><head>
+      <meta name="citation_pdf_url" content="/storage/2024/7422/abc/rumelhart1986.pdf">
+    </head><body></body></html>
+    """
+    parser = ContentParser()
+    url = parser.extract_download_url(html, "https://sci-hub.st")
+    assert url == "https://sci-hub.st/storage/2024/7422/abc/rumelhart1986.pdf?download=true"
+
+
 def test_content_parser_ranked_fallback_ignores_challenge_tokens():
     html = """
     <html><body>

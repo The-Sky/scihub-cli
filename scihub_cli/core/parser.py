@@ -110,6 +110,14 @@ class ContentParser:
             logger.debug(f"Found embedded PDF: {src}")
             return self._clean_url(src)
 
+        # Sci-Hub's newer pages expose the PDF via a citation_pdf_url meta tag.
+        pdf_meta = soup.find("meta", attrs={"name": "citation_pdf_url"})
+        if pdf_meta and pdf_meta.get("content"):
+            href = pdf_meta["content"]
+            href = self._fix_url_format(href, base_mirror)
+            logger.debug(f"Found citation_pdf_url meta: {href}")
+            return self._clean_url(href)
+
         # Search directly in the HTML content for download patterns
         patterns = [
             r"location\.href=['\"]([^'\"]+)['\"]",

@@ -1,5 +1,6 @@
 import pytest
 
+from scihub_cli.core.challenge_detection import is_scihub_altcha_challenge_html
 from scihub_cli.core.doi_processor import DOIProcessor
 from scihub_cli.core.parser import ContentParser
 from scihub_cli.sources.scihub_source import SciHubSource
@@ -295,6 +296,78 @@ def test_scihub_source_fast_fail_rescue_reorders_tail_mirrors_by_hint(monkeypatc
         f"{mirrors[1]}/{doi}",
         f"{mirrors[3]}/{formatted}",
     ]
+
+
+def _challenge_html():
+    return (
+        "<html><head><title>Sci-Hub: are you are robot?</title></head>"
+        "<body><altcha-widget></altcha-widget></body></html>"
+    )
+
+
+def test_scihub_altcha_detection_tokens():
+    assert is_scihub_altcha_challenge_html("<title>Sci-Hub: are you are robot?</title>")
+    assert not is_scihub_altcha_challenge_html(
+        '<altcha-widget challengeurl="/captcha/challenge"></altcha-widget>'
+        '<meta name="citation_pdf_url" content="/storage/paper.pdf">'
+    )
+    assert not is_scihub_altcha_challenge_html("<iframe id='pdf' src='/downloads/x.pdf'></iframe>")
+
+
+def test_scihub_source_retries_altcha_challenge_interstitial():
+    mirrors = ["https://m1.test"]
+    doi = "10.1234/abcd"
+    formatted = DOIProcessor.format_doi_for_url(doi)
+    success_html = """
+    <html><body>
+      <iframe id="pdf" src="/downloads/10.1234/abcd.pdf"></iframe>
+    </body></html>
+    """
+    responses = iter([(_challenge_html(), 200), (_challenge_html(), 200), (success_html, 200)])
+
+    class _SequenceDownloader(_StubDownloader):
+        def get_page_content(self, url, **kwargs):  # noqa: ARG002
+            self.calls.append(url)
+            self.call_kwargs.append(kwargs)
+            return next(responses)
+
+    downloader = _SequenceDownloader({})
+    source = SciHubSource(
+        mirror_manager=_StubMirrorManager(mirrors),
+        parser=ContentParser(),
+        doi_processor=DOIProcessor(),
+        downloader=downloader,
+    )
+
+    assert source.get_pdf_url(doi) == "https://m1.test/downloads/10.1234/abcd.pdf?download=true"
+    assert len(downloader.calls) == 3
+    assert all(call == f"{mirrors[0]}/{formatted}" for call in downloader.calls)
+
+
+def test_scihub_source_fast_fail_limits_challenge_retries():
+    mirrors = ["https://m1.test"]
+    doi = "10.1234/abcd"
+    formatted = DOIProcessor.format_doi_for_url(doi)
+    challenge = _challenge_html()
+    total_calls = SciHubSource._FAST_FAIL_CHALLENGE_EXTRA_ATTEMPTS + 1
+    responses = iter([(challenge, 200)] * total_calls)
+
+    class _SequenceDownloader(_StubDownloader):
+        def get_page_content(self, url, **kwargs):  # noqa: ARG002
+            self.calls.append(url)
+            self.call_kwargs.append(kwargs)
+            return next(responses)
+
+    downloader = _SequenceDownloader({}, fast_fail=True)
+    source = SciHubSource(
+        mirror_manager=_StubMirrorManager(mirrors),
+        parser=ContentParser(),
+        doi_processor=DOIProcessor(),
+        downloader=downloader,
+    )
+
+    assert source.get_pdf_url(doi) is None
+    assert downloader.calls == [f"{mirrors[0]}/{formatted}"] * total_calls
 
 
 @pytest.mark.parametrize("fast_fail", [False, True])

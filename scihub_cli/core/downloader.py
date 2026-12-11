@@ -90,6 +90,11 @@ class FileDownloader:
     # caller's wall-clock budget expires.  Allow one bounded extension for
     # that case (and for OSTI's redirecting technical-report endpoint).
     _DEADLINE_PROGRESS_MIN_LARGE_FILE_BYTES = 2 * 1024 * 1024
+    # Sci-Hub download endpoints alternate with the transient altcha challenge
+    # page and sometimes emit 5xx.  Bounded in-loop retries let those settle
+    # even when fast-fail pins the outer retry budget to a single attempt.
+    _SCIHUB_TRANSIENT_DOWNLOAD_EXTRA_ATTEMPTS = 2
+    _SCIHUB_TRANSIENT_RETRY_DELAY_SECONDS = 0.7
 
     def __init__(
         self,
@@ -326,13 +331,29 @@ class FileDownloader:
                         request_timeout=min(float(self.timeout), 8.0),
                     )
                 deadline_ts = self._new_download_deadline()
-                return self._download_once(
-                    url,
-                    output_path,
-                    progress_callback,
-                    deadline_ts=deadline_ts,
-                    referer=referer,
-                )
+                transient_attempts = 0
+                while True:
+                    try:
+                        return self._download_once(
+                            url,
+                            output_path,
+                            progress_callback,
+                            deadline_ts=deadline_ts,
+                            referer=referer,
+                        )
+                    except (HTMLResponseError, RetryableError) as e:
+                        if transient_attempts >= self._SCIHUB_TRANSIENT_DOWNLOAD_EXTRA_ATTEMPTS:
+                            raise
+                        if not self._is_scihub_transient_download_failure(url, e):
+                            raise
+                        transient_attempts += 1
+                        logger.debug(
+                            "[Sci-Hub] Transient download failure (%s); retrying (%d/%d)",
+                            e,
+                            transient_attempts,
+                            self._SCIHUB_TRANSIENT_DOWNLOAD_EXTRA_ATTEMPTS,
+                        )
+                        time.sleep(self._SCIHUB_TRANSIENT_RETRY_DELAY_SECONDS)
 
             try:
                 return retry_with_classification(
@@ -1471,6 +1492,22 @@ class FileDownloader:
         path = (parsed.path or "").lower()
         query = (parsed.query or "").lower()
         return path.endswith(".pdf") or ".pdf" in query or "/pdf" in path or "pdfft" in path
+
+    def _is_scihub_transient_download_failure(self, url: str, error: BaseException) -> bool:
+        """True for Sci-Hub download failures worth one more bounded attempt.
+
+        Sci-Hub endpoints alternate between the real PDF and transient HTML
+        (the altcha challenge page) and occasionally emit 5xx.  Fast-fail pins
+        the outer retry budget to a single attempt, so these get their own
+        small retry loop instead of failing outright.
+        """
+        if not is_scihub_host(url):
+            return False
+        if isinstance(error, HTMLResponseError):
+            return True
+        return (
+            self.fast_fail and isinstance(error, RetryableError) and str(error).startswith("HTTP 5")
+        )
 
     def _get_page_with_cloudscraper(
         self,

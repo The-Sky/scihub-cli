@@ -5,6 +5,7 @@ Sci-Hub source implementation.
 import time
 from urllib.parse import urlparse
 
+from ..core.challenge_detection import is_scihub_altcha_challenge_html
 from ..core.doi_processor import DOIProcessor
 from ..core.downloader import FileDownloader
 from ..core.mirror_manager import MirrorManager
@@ -43,6 +44,12 @@ class SciHubSource(PaperSource):
     )
     _BLOCKED_COOLDOWN_SECONDS = 600.0
     _FAST_FAIL_BLOCKED_COOLDOWN_SECONDS = 120.0
+    # Sci-Hub alternates article pages with a transient altcha "are you are
+    # robot?" interstitial.  Re-fetch the same URL a bounded number of times
+    # so the coin flip settles instead of abandoning the mirror.
+    _CHALLENGE_PAGE_EXTRA_ATTEMPTS = 2
+    _FAST_FAIL_CHALLENGE_EXTRA_ATTEMPTS = 2
+    _CHALLENGE_RETRY_DELAY_SECONDS = 0.7
 
     def __init__(
         self,
@@ -161,6 +168,7 @@ class SciHubSource(PaperSource):
                     page_timeout=page_timeout,
                     allow_fast_fail_status_fallback=fast_fail_rescue,
                     allow_challenge_bypass=fast_fail_rescue,
+                    deadline_ts=deadline,
                 )
                 if download_url:
                     logger.debug(f"[Sci-Hub] Found PDF URL: {download_url}")
@@ -196,6 +204,7 @@ class SciHubSource(PaperSource):
         page_timeout: float | None = None,
         allow_fast_fail_status_fallback: bool = False,
         allow_challenge_bypass: bool = False,
+        deadline_ts: float | None = None,
     ) -> tuple[str | None, bool, bool]:
         """Attempt to extract a PDF URL from a specific Sci-Hub mirror."""
         formatted_doi = self.doi_processor.format_doi_for_url(doi) if doi.startswith("10.") else doi
@@ -233,6 +242,17 @@ class SciHubSource(PaperSource):
             return None, True, True
 
         download_url = self._extract_download_url_guarded(html_content, mirror, referer_url)
+        if not download_url and is_scihub_altcha_challenge_html(html_content or ""):
+            logger.debug(f"[Sci-Hub] Challenge interstitial for {doi} via {mirror}; retrying")
+            download_url = self._retry_after_challenge_interstitial(
+                scihub_url,
+                mirror,
+                referer_url,
+                fast_fail=fast_fail,
+                page_timeout=page_timeout,
+                allow_challenge_bypass=allow_challenge_bypass,
+                deadline_ts=deadline_ts,
+            )
         if not download_url and can_fallback:
             logger.debug(f"[Sci-Hub] Extraction failed, trying fallback: {fallback_url}")
             html_content, status_code = self.downloader.get_page_content(
@@ -250,6 +270,49 @@ class SciHubSource(PaperSource):
             return download_url, True, False
         logger.warning(f"[Sci-Hub] Could not extract download URL for {doi} via {mirror}")
         return None, True, False
+
+    def _retry_after_challenge_interstitial(
+        self,
+        url: str,
+        mirror: str,
+        referer_url: str,
+        *,
+        fast_fail: bool = False,
+        page_timeout: float | None = None,
+        allow_challenge_bypass: bool = False,
+        deadline_ts: float | None = None,
+    ) -> str | None:
+        """Re-fetch a page that served the altcha challenge interstitial."""
+        attempts = (
+            self._FAST_FAIL_CHALLENGE_EXTRA_ATTEMPTS
+            if fast_fail
+            else self._CHALLENGE_PAGE_EXTRA_ATTEMPTS
+        )
+        for index in range(attempts):
+            if deadline_ts is not None and time.monotonic() >= deadline_ts:
+                logger.debug(
+                    f"[Sci-Hub] Fast-fail budget exhausted during challenge retries for {url}"
+                )
+                break
+            time.sleep(self._CHALLENGE_RETRY_DELAY_SECONDS)
+            html, status = self.downloader.get_page_content(
+                url,
+                timeout_seconds=page_timeout,
+                force_challenge_bypass=allow_challenge_bypass,
+            )
+            if not html or status != 200:
+                continue
+            if is_scihub_altcha_challenge_html(html):
+                logger.debug(
+                    f"[Sci-Hub] Challenge interstitial persisted (attempt {index + 1}/{attempts})"
+                )
+                continue
+            download_url = self._extract_download_url_guarded(html, mirror, referer_url)
+            if download_url:
+                logger.debug(f"[Sci-Hub] Challenge interstitial resolved after {index + 1} retries")
+                return download_url
+            logger.debug(f"[Sci-Hub] Retry page yielded no extractable URL via {mirror}")
+        return None
 
     def _extract_download_url_guarded(
         self, html_content: str | None, mirror: str, referer_url: str

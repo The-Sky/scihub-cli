@@ -25,6 +25,17 @@ def is_hard_challenge_block_html(html: str) -> bool:
     )
 
 
+def is_scihub_altcha_challenge_html(html: str) -> bool:
+    """True for Sci-Hub's transient "are you are robot?" altcha interstitial.
+
+    The interstitial alternates with the real article page across requests, so
+    callers retry instead of treating it as a permanent block.  Only the
+    interstitial's title phrase counts: Sci-Hub embeds the same altcha widget on
+    its full article pages, so the widget token alone is ambiguous.
+    """
+    return "are you are robot" in (html or "").lower()
+
+
 def is_akamai_access_denied_html(html: str) -> bool:
     lowered = (html or "").lower()
     return (

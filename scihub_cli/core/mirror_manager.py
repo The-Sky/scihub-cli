@@ -11,6 +11,7 @@ import requests
 
 from ..config.mirrors import MirrorConfig
 from ..config.settings import settings
+from ..core.challenge_detection import is_scihub_altcha_challenge_html
 from ..core.doi_processor import DOIProcessor
 from ..core.parser import ContentParser
 from ..utils.logging import get_logger
@@ -24,6 +25,12 @@ MIRROR_TEST_TIMEOUT = 5  # seconds
 # particular environment with SCIHUB_MIRROR_PROBE_DOI.
 MIRROR_HEALTHCHECK_DOI = "10.1038/323533a0"
 MIRROR_HEALTHCHECK_MAX_PAGE_BYTES = 512 * 1024
+# The article health probe alternates with Sci-Hub's transient altcha
+# "are you are robot?" interstitial, which carries no PDF link.  Re-probe a
+# bounded number of times so the coin flip settles instead of blacklisting a
+# mirror that is actually serving the article.
+MIRROR_HEALTHCHECK_CHALLENGE_EXTRA_ATTEMPTS = 2
+MIRROR_HEALTHCHECK_CHALLENGE_RETRY_DELAY_SECONDS = 0.7
 
 
 class MirrorManager:
@@ -228,10 +235,33 @@ class MirrorManager:
         check therefore resolves a known DOI and requires either a PDF body or
         an extractable, PDF-shaped download link for that article.  ``allow_403``
         is retained for API compatibility, but a 403 is never considered
-        healthy because it cannot verify article availability.
+        healthy because it cannot verify article availability.  When the probe
+        lands on Sci-Hub's altcha interstitial instead of the article page, it
+        is re-run a bounded number of times rather than failing the mirror.
         """
         del allow_403  # A protected home/article page is not a verified mirror.
         article_url = self._build_healthcheck_url(mirror)
+        attempts = 1 + MIRROR_HEALTHCHECK_CHALLENGE_EXTRA_ATTEMPTS
+        for attempt in range(attempts):
+            outcome = self._probe_health_page(mirror, article_url)
+            if outcome is not None:
+                return outcome
+            if attempt + 1 < attempts:
+                logger.debug(
+                    f"CHALLENGE: {mirror} health probe hit the interstitial "
+                    f"({attempt + 1}/{attempts}); retrying"
+                )
+                time.sleep(MIRROR_HEALTHCHECK_CHALLENGE_RETRY_DELAY_SECONDS)
+        logger.debug(f"FAIL: {mirror} kept serving the interstitial for {self.probe_doi}")
+        return False
+
+    def _probe_health_page(self, mirror: str, article_url: str) -> bool | None:
+        """Run one health-check probe.
+
+        Returns ``True`` when healthy, ``False`` when the probe failed, or
+        ``None`` when the page is the altcha interstitial and should be
+        retried.
+        """
         try:
             response = requests.get(
                 article_url,
@@ -239,34 +269,37 @@ class MirrorManager:
                 headers=self._headers,
                 proxies={"http": None, "https": None},
             )
-            if response.status_code != 200:
-                logger.debug(f"FAIL: {mirror} article health check returned {response.status_code}")
-                return False
-
-            page = self._response_bytes(response)
-            if not page or len(page) > MIRROR_HEALTHCHECK_MAX_PAGE_BYTES:
-                logger.debug(f"FAIL: {mirror} article health page was empty or too large")
-                return False
-            if page[:4] == b"%PDF":
-                logger.debug(f"HEALTHY: {mirror} returned the probe article as a PDF")
-                return True
-
-            html = page.decode("utf-8", errors="replace")
-            if ContentParser._looks_like_scihub_block_page(html):
-                logger.warning(f"BLOCKED: {mirror} returned a block page for {self.probe_doi}")
-                return False
-            candidate = ContentParser().extract_download_url(html, mirror)
-            if not candidate or not self._looks_like_pdf_candidate(candidate):
-                logger.debug(f"FAIL: {mirror} exposed no PDF link for {self.probe_doi}")
-                return False
-            logger.debug(f"HEALTHY: {mirror} exposed a PDF link for {self.probe_doi}")
-            return True
         except requests.RequestException as e:
-            logger.debug(f"FAIL: {mirror} failed: {e}")
+            logger.debug(f"FAIL: {mirror} health probe failed: {e}")
             return False
         except (UnicodeError, ValueError, TypeError) as e:
-            logger.debug(f"FAIL: {mirror} returned an invalid health-check response: {e}")
+            logger.debug(f"FAIL: {mirror} health probe returned an invalid response: {e}")
             return False
+
+        if response.status_code != 200:
+            logger.debug(f"FAIL: {mirror} article health check returned {response.status_code}")
+            return False
+
+        page = self._response_bytes(response)
+        if not page or len(page) > MIRROR_HEALTHCHECK_MAX_PAGE_BYTES:
+            logger.debug(f"FAIL: {mirror} article health page was empty or too large")
+            return False
+        if page[:4] == b"%PDF":
+            logger.debug(f"HEALTHY: {mirror} returned the probe article as a PDF")
+            return True
+
+        html = page.decode("utf-8", errors="replace")
+        if ContentParser._looks_like_scihub_block_page(html):
+            logger.warning(f"BLOCKED: {mirror} returned a block page for {self.probe_doi}")
+            return False
+        candidate = ContentParser().extract_download_url(html, mirror)
+        if candidate and self._looks_like_pdf_candidate(candidate):
+            logger.debug(f"HEALTHY: {mirror} exposed a PDF link for {self.probe_doi}")
+            return True
+        if is_scihub_altcha_challenge_html(html):
+            return None
+        logger.debug(f"FAIL: {mirror} exposed no PDF link for {self.probe_doi}")
+        return False
 
     def _build_healthcheck_url(self, mirror: str) -> str:
         """Build the article URL used by the mirror health check."""
