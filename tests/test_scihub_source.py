@@ -1,3 +1,4 @@
+import time
 import types
 
 import pytest
@@ -475,3 +476,97 @@ def test_slash_doi_failure_requests_each_mirror_once(monkeypatch, fast_fail, res
 
     assert source.get_pdf_url(doi) == "https://m2.test/downloads/paper.pdf?download=true"
     assert downloader.calls == [f"{mirror}/{doi}" for mirror in mirrors]
+
+
+@pytest.mark.parametrize(
+    ("doi", "skipped"),
+    [
+        ("10.1234/abcd", False),
+        # ISBN-prefixed book and chapter DOIs resolve in practice and must be tried.
+        ("10.1007/978-3-662-00814-0", False),
+        ("10.1007/978-3-662-00814-0_6", False),
+        ("10.1016/b978-0-323-85527-3.00005-4", False),
+        # Suspect shapes stay skipped.
+        ("10.1234", True),
+        ("10.1234/ab", True),
+        ("10.1234/paper.pdf", True),
+        # A trailing underscore is a truncation signal, not a chapter suffix.
+        ("10.1234/truncating_", True),
+    ],
+)
+def test_low_confidence_fast_fail_skip_patterns(doi, skipped):
+    assert SciHubSource._should_skip_fast_fail_for_low_confidence_doi(doi) is skipped
+
+
+def test_scihub_source_fast_fail_tries_book_chapter_doi(monkeypatch):
+    monkeypatch.delenv("SCIHUB_DOI_URL_STYLE", raising=False)
+    mirrors = ["https://m1.test", "https://m2.test"]
+    doi = "10.1007/978-3-662-00814-0_6"
+    success_html = '<iframe id="pdf" src="/downloads/chapter.pdf"></iframe>'
+    downloader = _StubDownloader(
+        {f"{mirrors[0]}/{doi}": (success_html, 200)},
+        fast_fail=True,
+    )
+    source = SciHubSource(_StubMirrorManager(mirrors), ContentParser(), DOIProcessor(), downloader)
+
+    assert source.get_pdf_url(doi) == "https://m1.test/downloads/chapter.pdf?download=true"
+    assert downloader.calls == [f"{mirrors[0]}/{doi}"]
+
+
+def test_scihub_source_stuck_challenge_marks_mirror_and_rotates(monkeypatch):
+    monkeypatch.delenv("SCIHUB_DOI_URL_STYLE", raising=False)
+    mirrors = ["https://m1.test", "https://m2.test"]
+    doi = "10.1234/abcd"
+    responses = {
+        f"{mirrors[0]}/{doi}": (_challenge_html(), 200),
+        f"{mirrors[1]}/{doi}": (_resolved_page_html(), 200),
+    }
+    monkeypatch.setattr(
+        "scihub_cli.sources.scihub_source.fetch_page_via_flaresolverr", lambda url: (None, {})
+    )
+    downloader = _StubDownloader(responses)
+    mirror_manager = _StubMirrorManager(mirrors)
+    source = SciHubSource(
+        mirror_manager=mirror_manager,
+        parser=ContentParser(),
+        doi_processor=DOIProcessor(),
+        downloader=downloader,
+    )
+
+    assert source.get_pdf_url(doi) == "https://m2.test/downloads/10.1234/abcd.pdf?download=true"
+    assert mirror_manager.failed == [mirrors[0]]
+    assert downloader.calls == [f"{mirrors[0]}/{doi}"] * 3 + [f"{mirrors[1]}/{doi}"]
+
+
+@pytest.mark.parametrize(("budget", "upper"), [(2.5, 2.5), (0.3, 1.0)])
+def test_scihub_source_challenge_retry_timeout_capped_by_deadline(monkeypatch, budget, upper):
+    monkeypatch.delenv("SCIHUB_DOI_URL_STYLE", raising=False)
+    mirror = "https://m1.test"
+    url = f"{mirror}/10.1234/abcd"
+    downloader = _StubDownloader({url: (_challenge_html(), 200)})
+    sleeps = []
+    monkeypatch.setattr("scihub_cli.sources.scihub_source.time.sleep", sleeps.append)
+    monkeypatch.setattr(
+        "scihub_cli.sources.scihub_source.fetch_page_via_flaresolverr", lambda url: (None, {})
+    )
+    source = SciHubSource(
+        mirror_manager=_StubMirrorManager([mirror]),
+        parser=ContentParser(),
+        doi_processor=DOIProcessor(),
+        downloader=downloader,
+    )
+
+    result = source._retry_after_challenge_interstitial(
+        url,
+        mirror,
+        url,
+        fast_fail=True,
+        page_timeout=5.0,
+        deadline_ts=time.monotonic() + budget,
+    )
+
+    assert result is None
+    assert sleeps == [source._CHALLENGE_RETRY_DELAY_SECONDS] * 2
+    timeouts = [kwargs["timeout_seconds"] for kwargs in downloader.call_kwargs]
+    assert len(timeouts) == 2
+    assert all(1.0 <= timeout <= upper for timeout in timeouts)

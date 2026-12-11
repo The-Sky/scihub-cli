@@ -248,3 +248,18 @@ def test_get_page_content_keeps_interstitial_when_solve_fails():
     assert status == 200
     assert html == _INTERSTITIAL
     assert session.page_urls == [_PAGE_URL]
+
+
+def test_get_page_content_settles_after_solve_before_refetch(monkeypatch):
+    article_html = '<html><body><iframe id="pdf" src="/downloads/x.pdf"></iframe></body></html>'
+    session = _AltchaStubSession(interstitial=_INTERSTITIAL, article_html=article_html)
+    downloader = FileDownloader(session=session, timeout=5)
+    sleeps = []
+    monkeypatch.setattr("scihub_cli.core.downloader.time.sleep", sleeps.append)
+
+    html, status = downloader.get_page_content(_PAGE_URL)
+
+    assert status == 200
+    assert html == article_html
+    assert session.page_urls == [_PAGE_URL, _PAGE_URL]
+    assert sleeps == [downloader._ALTCHA_SETTLE_DELAY_SECONDS]

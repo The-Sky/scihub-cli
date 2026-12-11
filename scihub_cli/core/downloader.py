@@ -97,6 +97,9 @@ class FileDownloader:
     # even when fast-fail pins the outer retry budget to a single attempt.
     _SCIHUB_TRANSIENT_DOWNLOAD_EXTRA_ATTEMPTS = 2
     _SCIHUB_TRANSIENT_RETRY_DELAY_SECONDS = 0.7
+    # Altcha verification can take a beat to register after a solve; a short
+    # settle pause keeps the re-fetch from catching the interstitial again.
+    _ALTCHA_SETTLE_DELAY_SECONDS = 0.5
 
     def __init__(
         self,
@@ -1306,6 +1309,7 @@ class FileDownloader:
             logger.warning("Sci-Hub altcha solve did not verify; keeping the interstitial")
             return html, status_code
         logger.debug("Solved Sci-Hub altcha interstitial; re-fetching the real page")
+        time.sleep(self._ALTCHA_SETTLE_DELAY_SECONDS)
         try:
             response = self.session.get(url, timeout=request_timeout)
         except Exception as e:

@@ -242,8 +242,10 @@ class SciHubSource(PaperSource):
             logger.warning(f"[Sci-Hub] Detected blocked mirror page for {mirror}")
             return None, True, True
 
+        challenge_attempted = False
         download_url = self._extract_download_url_guarded(html_content, mirror, referer_url)
         if not download_url and is_scihub_altcha_challenge_html(html_content or ""):
+            challenge_attempted = True
             logger.debug(f"[Sci-Hub] Challenge interstitial for {doi} via {mirror}; retrying")
             download_url = self._retry_after_challenge_interstitial(
                 scihub_url,
@@ -270,7 +272,10 @@ class SciHubSource(PaperSource):
             logger.debug(f"[Sci-Hub] Referer for download: {referer_url}")
             return download_url, True, False
         logger.warning(f"[Sci-Hub] Could not extract download URL for {doi} via {mirror}")
-        return None, True, False
+        # A challenge that survives every retry is as good as a dead fetch:
+        # report the mirror as failed so the caller rotates to the next one
+        # instead of re-rolling the same coin on the next DOI.
+        return None, not challenge_attempted, False
 
     def _retry_after_challenge_interstitial(
         self,
@@ -290,15 +295,23 @@ class SciHubSource(PaperSource):
             else self._CHALLENGE_PAGE_EXTRA_ATTEMPTS
         )
         for index in range(attempts):
-            if deadline_ts is not None and time.monotonic() >= deadline_ts:
-                logger.debug(
-                    f"[Sci-Hub] Fast-fail budget exhausted during challenge retries for {url}"
+            retry_timeout = page_timeout
+            if deadline_ts is not None:
+                remaining = deadline_ts - time.monotonic()
+                if remaining <= 0:
+                    logger.debug(
+                        f"[Sci-Hub] Fast-fail budget exhausted during challenge retries for {url}"
+                    )
+                    break
+                retry_timeout = (
+                    min(page_timeout, max(1.0, remaining))
+                    if page_timeout is not None
+                    else max(1.0, remaining)
                 )
-                break
             time.sleep(self._CHALLENGE_RETRY_DELAY_SECONDS)
             html, status = self.downloader.get_page_content(
                 url,
-                timeout_seconds=page_timeout,
+                timeout_seconds=retry_timeout,
                 force_challenge_bypass=allow_challenge_bypass,
             )
             if not html or status != 200:
@@ -386,7 +399,10 @@ class SciHubSource(PaperSource):
         """
         Skip Sci-Hub in fast-fail mode for malformed/low-confidence DOI patterns.
 
-        These patterns are high-latency and showed near-zero recovery in practice.
+        Only truly suspect shapes stay skipped: missing or tiny suffixes and
+        ``.pdf``-in-suffix inputs.  A trailing underscore is a truncation
+        signal, but mid-suffix underscores and the ``978-`` ISBN prefix are
+        legitimate Springer/eBook chapter DOIs that resolve in practice.
         """
         lowered = (doi or "").strip().lower()
         if not lowered.startswith("10."):
@@ -399,9 +415,7 @@ class SciHubSource(PaperSource):
             return True
         if ".pdf" in suffix:
             return True
-        if "978-" in suffix:
-            return True
-        return "_" in suffix
+        return suffix.endswith("_")
 
     @classmethod
     def _is_fast_fail_rescue_doi(cls, doi: str) -> bool:
